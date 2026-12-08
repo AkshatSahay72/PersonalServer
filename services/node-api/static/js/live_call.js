@@ -24,6 +24,9 @@ let isSendingSpeak = false;
 let speakSendQueue = [];
 let liveCallLastFramesReceived = 0;
 let liveCallLastStatusTime = 0;
+let liveCallFallbackStarted = false;
+let liveCallConsecutiveInactivePolls = 0;
+let liveCallSwitchingCamera = false;
 
 async function loadLiveCall() {
   await populateCallDevices();
@@ -69,6 +72,11 @@ async function populateCallDevices() {
         defaultSelected = node.node_id;
       }
     });
+
+    if (!defaultSelected) {
+      const anyOnline = nodes.find(n => (n.status || "").toUpperCase() === "ONLINE");
+      if (anyOnline) defaultSelected = anyOnline.node_id;
+    }
 
     if (currentVal && Array.from(select.options).some(o => o.value === currentVal)) {
       select.value = currentVal;
@@ -282,6 +290,9 @@ async function endLiveCallSession() {
 function stopLiveCallLoops() {
   liveCallFrameLoopActive = false;
   liveCallAudioReceiverActive = false;
+  liveCallFallbackStarted = false;
+  liveCallConsecutiveInactivePolls = 0;
+  liveCallSwitchingCamera = false;
   if (liveCallFetchAbortController) {
     liveCallFetchAbortController.abort();
     liveCallFetchAbortController = null;
@@ -364,7 +375,8 @@ function startLiveCallStreamOrLoop(nodeId) {
 }
 
 function startLiveCallFrameLoopFallback(nodeId) {
-  if (!liveCallFrameLoopActive || !activeLiveCallSession) return;
+  if (!liveCallFrameLoopActive || !activeLiveCallSession || liveCallFallbackStarted) return;
+  liveCallFallbackStarted = true;
   let isFetching = false;
   const loop = async () => {
     if (!liveCallFrameLoopActive || !activeLiveCallSession) return;
@@ -495,8 +507,15 @@ function startLiveCallStatusPolling(nodeId) {
       const res = await apiFetch(`/api/nodes/${encodeURIComponent(nodeId)}/live-call/status`);
       const statusData = res?.status || res;
       if (statusData && statusData.session_active === false) {
-        handleRemoteSessionTermination();
-        return;
+        if (!liveCallSwitchingCamera) {
+          liveCallConsecutiveInactivePolls++;
+          if (liveCallConsecutiveInactivePolls >= 3) {
+            handleRemoteSessionTermination();
+            return;
+          }
+        }
+      } else {
+        liveCallConsecutiveInactivePolls = 0;
       }
       if (statusData) {
         // Calculate measured FPS from node frames_received
@@ -569,6 +588,8 @@ async function switchCallCamera() {
   const newFacing = (liveCallCurrentFacing === "front") ? "back" : "front";
   const switchBtn = document.getElementById("call-switch-cam-btn");
   if (switchBtn) switchBtn.disabled = true;
+  liveCallSwitchingCamera = true;
+  liveCallConsecutiveInactivePolls = 0;
 
   try {
     const res = await apiFetch(`/api/nodes/${encodeURIComponent(nodeId)}/live-call/update`, {
@@ -588,6 +609,7 @@ async function switchCallCamera() {
     console.error("Failed to switch camera:", err);
     showCallError(`Switch camera failed: ${err.message}`);
   } finally {
+    liveCallSwitchingCamera = false;
     if (switchBtn) switchBtn.disabled = false;
   }
 }

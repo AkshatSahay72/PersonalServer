@@ -119,7 +119,7 @@ class HardwareMixin:
                 mgr = HardwareCapabilityManager.get_instance()
                 cur_sess = mgr.live_call.current_session
                 frame, ts = mgr.live_call.get_latest_frame_with_timestamp()
-                stale = (ts > 0 and (time.time() - ts > 4.0))
+                stale = (ts > 0 and (time.time() - ts > 8.0))
                 if not cur_sess or cur_sess.state.value != "ACTIVE" or stale or not mgr.live_call.is_active():
                     if stale or (cur_sess and not mgr.live_call.is_active()):
                         mgr.live_call.stop_session("Auto-recovering stale camera session")
@@ -174,12 +174,9 @@ class HardwareMixin:
                 with _cctv_stream_lock:
                     _active_stream_viewers = max(0, _active_stream_viewers - 1)
                     remaining = _active_stream_viewers
-                if remaining == 0:
-                    try:
-                        from agent.hardware.manager import HardwareCapabilityManager
-                        HardwareCapabilityManager.get_instance().live_call.stop_session("All CCTV viewers disconnected")
-                    except Exception:
-                        pass
+                # Do not immediately kill live_call on MJPEG socket close: browser may be using
+                # frame-loop fallback (/live-call/frame) or switching cameras. The 15s inactivity
+                # watchdog in LiveCallProvider safely releases hardware when no consumers remain.
 
         # 3b4. On-Demand Live Call Video Frame (E07): GET /hardware/live-call/frame, /camera/frame, /cctv/frame
         if path in (

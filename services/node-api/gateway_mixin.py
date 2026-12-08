@@ -102,10 +102,31 @@ class GatewayMixin:
             raw_hdr = self.headers.get("Authorization") or self.headers.get("X-Auth-Token")
             headers["Authorization"] = raw_hdr if raw_hdr.startswith("Bearer ") else f"Bearer {raw_hdr}"
 
-        timeout_sec = 35 if ("/apps" in subpath or "/jobs" in subpath) else 10
+        is_mjpeg_stream = any(tag in subpath for tag in ("/live-call/stream", "/camera/stream", "/cctv/stream"))
+        timeout_sec = 60 if is_mjpeg_stream else (35 if ("/apps" in subpath or "/jobs" in subpath) else 10)
         req = urllib.request.Request(target_url, data=body_bytes, headers=headers, method=method)
         try:
             with urllib.request.urlopen(req, timeout=timeout_sec) as response:
+                if is_mjpeg_stream:
+                    self.send_response(response.status)
+                    self.send_header("Content-Type", response.headers.get("Content-Type", "multipart/x-mixed-replace; boundary=frame"))
+                    self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, pre-check=0, post-check=0, max-age=0")
+                    self.send_header("Pragma", "no-cache")
+                    self.send_header("Connection", "close")
+                    self.send_header("Access-Control-Allow-Origin", "*")
+                    self.end_headers()
+                    self.close_connection = True
+                    try:
+                        while True:
+                            chunk = response.read(8192)
+                            if not chunk:
+                                break
+                            self.wfile.write(chunk)
+                            self.wfile.flush()
+                    except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError, socket.timeout):
+                        pass
+                    return
+
                 resp_data = response.read()
                 self.send_response(response.status)
                 self.send_header("Content-Type", response.headers.get("Content-Type", "application/json"))
