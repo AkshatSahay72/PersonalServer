@@ -217,11 +217,14 @@ class LocalWorker:
 
         # Controller URL resolution (env -> controller.json -> default)
         cfg_url = None
+        cfg_urls = []
         ctrl_json = self.config_dir / "controller.json"
         if ctrl_json.exists():
             try:
                 c_data = json.loads(ctrl_json.read_text(encoding="utf-8"))
                 cfg_url = c_data.get("url")
+                if isinstance(c_data.get("urls"), list):
+                    cfg_urls = [str(u).strip().rstrip("/") for u in c_data["urls"] if str(u).strip()]
             except Exception:
                 pass
 
@@ -232,13 +235,8 @@ class LocalWorker:
             or "http://127.0.0.1:8000"
         ).rstrip("/")
 
-        # HA candidate controllers
-        env_candidates = os.environ.get("PERSONALSERVER_CONTROLLER_URLS", "")
-        self.candidate_controller_urls = [
-            u.strip().rstrip("/") for u in env_candidates.split(",") if u.strip()
-        ]
-        if self.controller_url not in self.candidate_controller_urls:
-            self.candidate_controller_urls.append(self.controller_url)
+        # HA candidate controllers from all local sources
+        self.candidate_controller_urls = self._collect_candidate_controller_urls(cfg_urls)
 
         # Enrollment token resolution
         self.enrollment_token = (
@@ -401,6 +399,92 @@ class LocalWorker:
             except Exception:
                 pass
 
+    def _collect_candidate_controller_urls(self, cfg_urls: Optional[list] = None) -> list:
+        """Collects deduplicated candidate controller URLs from env, registration, controller.json, peers, and HA state."""
+        raw = []
+        env_candidates = os.environ.get("PERSONALSERVER_CONTROLLER_URLS", "")
+        for u in env_candidates.split(","):
+            if u.strip():
+                raw.append(u.strip().rstrip("/"))
+
+        if self.registration_file.exists():
+            try:
+                reg = json.loads(self.registration_file.read_text(encoding="utf-8"))
+                if reg.get("controller_url"):
+                    raw.append(str(reg["controller_url"]).strip().rstrip("/"))
+                for ku in reg.get("known_controllers", []) or []:
+                    if str(ku).strip():
+                        raw.append(str(ku).strip().rstrip("/"))
+            except Exception:
+                pass
+
+        for u in (cfg_urls or []):
+            raw.append(u)
+
+        peers_json = self.config_dir / "cluster_peers.json"
+        if peers_json.exists():
+            try:
+                pdata = json.loads(peers_json.read_text(encoding="utf-8"))
+                for pu in (pdata.get("urls") or pdata.get("peers") or []):
+                    if isinstance(pu, dict):
+                        pu = pu.get("url", "")
+                    if str(pu).strip():
+                        raw.append(str(pu).strip().rstrip("/"))
+            except Exception:
+                pass
+
+        ha_state_file = self.runtime_dir / "ha_state.json"
+        if ha_state_file.exists():
+            try:
+                hdata = json.loads(ha_state_file.read_text(encoding="utf-8"))
+                if hdata.get("leader_url"):
+                    raw.append(str(hdata["leader_url"]).strip().rstrip("/"))
+                for cu in (hdata.get("candidate_urls") or []):
+                    if str(cu).strip():
+                        raw.append(str(cu).strip().rstrip("/"))
+            except Exception:
+                pass
+
+        if self.controller_url:
+            raw.append(self.controller_url.rstrip("/"))
+
+        seen = set()
+        deduped = []
+        for u in raw:
+            if u and u not in seen:
+                seen.add(u)
+                deduped.append(u)
+        return deduped
+
+    def _persist_controller_discovery(self, active_url: str, extra_urls: Optional[list] = None):
+        """Persists newly discovered leader and known controller URLs to registration.json and controller.json."""
+        active_url = active_url.rstrip("/")
+        merged = [active_url]
+        for u in (extra_urls or []) + list(self.candidate_controller_urls):
+            cu = str(u).strip().rstrip("/")
+            if cu and cu not in merged:
+                merged.append(cu)
+        self.candidate_controller_urls = merged
+
+        if self.registration_file.exists():
+            try:
+                reg = json.loads(self.registration_file.read_text(encoding="utf-8"))
+                reg["controller_url"] = active_url
+                reg["known_controllers"] = merged
+                self.registration_file.write_text(json.dumps(reg, indent=2), encoding="utf-8")
+            except Exception:
+                pass
+
+        ctrl_json = self.config_dir / "controller.json"
+        if ctrl_json.exists():
+            try:
+                c_data = json.loads(ctrl_json.read_text(encoding="utf-8"))
+                c_data["url"] = active_url
+                c_data["urls"] = merged
+                ctrl_json.write_text(json.dumps(c_data, indent=2), encoding="utf-8")
+            except Exception:
+                pass
+
     def _save_registration(self, auth_token: str):
         """Persists registration state to runtime storage."""
         self.auth_token = auth_token
@@ -409,6 +493,7 @@ class LocalWorker:
             "node_id": self.node_id,
             "node_name": self.node_name,
             "controller_url": self.controller_url,
+            "known_controllers": list(self.candidate_controller_urls),
             "auth_token": auth_token,
             "registered_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         }
@@ -465,6 +550,28 @@ class LocalWorker:
                     raise LocalWorkerAuthError(f"Unauthorized: Controller rejected enrollment token (HTTP 401): {err_text}")
                 raise LocalWorkerError(f"Registration failed with HTTP {e.code}: {err_text}")
             except Exception as e:
+                if self._failover_active_controller():
+                    retry_url = f"{self.controller_url}/register"
+                    retry_req = urllib.request.Request(
+                        retry_url,
+                        data=payload,
+                        headers={
+                            "Content-Type": "application/json",
+                            "Authorization": f"Bearer {self.enrollment_token}",
+                            "User-Agent": "PersonalServer-LocalWorker/1.0"
+                        },
+                        method="POST"
+                    )
+                    try:
+                        with urllib.request.urlopen(retry_req, timeout=10) as resp:
+                            data = json.loads(resp.read().decode("utf-8"))
+                            new_token = data.get("auth_token")
+                            if not new_token:
+                                raise LocalWorkerAuthError(f"Registration succeeded but controller returned no auth token: {data}")
+                            self._save_registration(new_token)
+                            return data
+                    except Exception as retry_err:
+                        raise LocalWorkerError(f"Failed to connect to failover controller at {self.controller_url}: {retry_err}")
                 raise LocalWorkerError(f"Failed to connect to controller at {self.controller_url}: {e}")
 
     def _failover_active_controller(self) -> bool:
@@ -475,6 +582,8 @@ class LocalWorker:
             if active_url:
                 old_url = self.controller_url
                 self.controller_url = active_url
+                extra = (leader_info or {}).get("candidate_urls") or []
+                self._persist_controller_discovery(active_url, extra_urls=extra)
                 agent_logger.info(
                     "LocalWorker HA failover: switched controller from %s to %s (Term: %s)",
                     old_url, active_url, (leader_info or {}).get("term", "?")
@@ -483,6 +592,86 @@ class LocalWorker:
         except Exception:
             pass
         return False
+
+    def resync(self, force_register: bool = False) -> Dict[str, Any]:
+        """
+        Failsafe offline recovery: discovers the current active leader across all known
+        cluster peers, pulls updated peer URLs and tokens via /ha/sync, and re-enrolls
+        if the worker's auth_token is missing or rejected.
+        """
+        with self._lock:
+            from config.ha_manager import find_active_leader
+            discovered_url, leader_info = find_active_leader(self.candidate_controller_urls)
+            if discovered_url:
+                self.controller_url = discovered_url.rstrip("/")
+                extra = (leader_info or {}).get("candidate_urls") or []
+                self._persist_controller_discovery(self.controller_url, extra_urls=extra)
+
+            synced_fields = []
+            sync_token = self.auth_token or self.enrollment_token
+            if sync_token:
+                for tok in [t for t in (self.auth_token, self.enrollment_token) if t]:
+                    try:
+                        req = urllib.request.Request(
+                            f"{self.controller_url}/ha/sync",
+                            headers={
+                                "Authorization": f"Bearer {tok}",
+                                "User-Agent": "PersonalServer-LocalWorker/1.0"
+                            }
+                        )
+                        with urllib.request.urlopen(req, timeout=8) as resp:
+                            snap = json.loads(resp.read().decode("utf-8"))
+                            new_et = (snap.get("enrollment_token") or "").strip()
+                            if new_et and new_et != self.enrollment_token:
+                                self.enrollment_token = new_et
+                                paths = get_controller_paths()
+                                paths.secrets_dir.mkdir(parents=True, exist_ok=True)
+                                paths.enrollment_token_file.write_text(new_et + "\n", encoding="utf-8")
+                                synced_fields.append("enrollment_token")
+                            c_urls = snap.get("candidate_urls") or []
+                            voters_map = (snap.get("voters") or {}).get("voters", {})
+                            voter_urls = [v.get("url") for v in voters_map.values() if isinstance(v, dict) and v.get("url")]
+                            if c_urls or voter_urls:
+                                self._persist_controller_discovery(self.controller_url, extra_urls=list(c_urls) + voter_urls)
+                                synced_fields.append("controller_urls")
+                            break
+                    except Exception:
+                        continue
+
+            if force_register or not self.auth_token:
+                reg_res = self.register(force=True)
+                synced_fields.append("auth_token")
+                return {
+                    "status": "resynced",
+                    "controller_url": self.controller_url,
+                    "node_id": self.node_id,
+                    "synced": synced_fields,
+                    "re_registered": True,
+                    "registration": reg_res,
+                }
+
+            try:
+                self.send_heartbeat()
+                return {
+                    "status": "resynced",
+                    "controller_url": self.controller_url,
+                    "node_id": self.node_id,
+                    "synced": synced_fields,
+                    "re_registered": False,
+                }
+            except (LocalWorkerAuthError, LocalWorkerError) as hb_err:
+                if "401" not in str(hb_err) and "404" not in str(hb_err) and not isinstance(hb_err, LocalWorkerAuthError):
+                    raise
+                reg_res = self.register(force=True)
+                synced_fields.append("auth_token")
+                return {
+                    "status": "resynced",
+                    "controller_url": self.controller_url,
+                    "node_id": self.node_id,
+                    "synced": synced_fields,
+                    "re_registered": True,
+                    "registration": reg_res,
+                }
 
     def send_heartbeat(self) -> Dict[str, Any]:
         """Sends liveness heartbeat and telemetry to the controller."""
@@ -538,6 +727,24 @@ class LocalWorker:
                     return json.loads(resp.read().decode("utf-8"))
             except urllib.error.HTTPError as e:
                 err_text = e.read().decode("utf-8", errors="replace")
+                if e.code == 404:
+                    if self.enrollment_token:
+                        try:
+                            self.register(force=True)
+                            retry_req = urllib.request.Request(
+                                f"{self.controller_url}/heartbeat",
+                                data=json.dumps(payload).encode("utf-8"),
+                                headers={
+                                    "Content-Type": "application/json",
+                                    "Authorization": f"Bearer {self.auth_token}",
+                                    "User-Agent": "PersonalServer-LocalWorker/1.0"
+                                },
+                                method="POST"
+                            )
+                            with urllib.request.urlopen(retry_req, timeout=8) as resp:
+                                return json.loads(resp.read().decode("utf-8"))
+                        except Exception:
+                            pass
                 if e.code == 401:
                     raise LocalWorkerAuthError(f"Heartbeat unauthorized (HTTP 401): {err_text}")
                 raise LocalWorkerError(f"Heartbeat failed with HTTP {e.code}: {err_text}")
@@ -557,6 +764,13 @@ class LocalWorker:
                         )
                         with urllib.request.urlopen(retry_req, timeout=8) as resp:
                             return json.loads(resp.read().decode("utf-8"))
+                    except urllib.error.HTTPError as he:
+                        if he.code == 401 and self.enrollment_token:
+                            self.register(force=True)
+                            retry_req.headers["Authorization"] = f"Bearer {self.auth_token}"
+                            with urllib.request.urlopen(retry_req, timeout=8) as resp:
+                                return json.loads(resp.read().decode("utf-8"))
+                        raise LocalWorkerError(f"Heartbeat failover retry HTTP {he.code}: {he}")
                     except Exception as retry_err:
                         raise LocalWorkerError(f"Heartbeat failover retry error: {retry_err}")
                 raise LocalWorkerError(f"Heartbeat connection error: {e}")
@@ -906,7 +1120,10 @@ class LocalWorker:
             if self._is_running:
                 return
 
-            self.register()
+            try:
+                self.resync()
+            except Exception:
+                self.register()
             self._stop_event.clear()
             self._is_running = True
 
@@ -1042,6 +1259,7 @@ def main():
     subparsers = parser.add_subparsers(dest="action", help="Worker action")
 
     subparsers.add_parser("register", help="Register this node with the controller")
+    subparsers.add_parser("resync", help="Failsafe offline recovery: discover leader, sync tokens/peers, and re-enroll")
     subparsers.add_parser("heartbeat", help="Send a single heartbeat to the controller")
     subparsers.add_parser("work", help="Poll and execute the next assigned job")
     subparsers.add_parser("status", help="Print local worker node metadata and run status")
@@ -1150,6 +1368,11 @@ def main():
     elif action == "register":
         res = worker.register(force=True)
         print(f"Successfully registered LocalWorker: {res.get('node_id')}")
+        return 0
+
+    elif action == "resync":
+        res = worker.resync()
+        print(f"Failsafe resync OK -> Leader: {res.get('controller_url')} | Synced: {res.get('synced')} | Re-registered: {res.get('re_registered')}")
         return 0
 
     elif action == "heartbeat":

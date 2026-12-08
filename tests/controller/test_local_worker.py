@@ -93,6 +93,8 @@ class TestLocalWorker(unittest.TestCase):
             storage_dir=cls.storage_dir
         )
         cls.paths = cls.paths_ctx.__enter__()
+        from controller.ha_helper import get_ha_manager
+        get_ha_manager(paths=cls.paths, role="leader", force_reload=True)
 
         # Start an in-process controller on an ephemeral port
         ControllerHandler.heartbeat_timeout = 3  # short timeout for offline transition tests
@@ -112,6 +114,8 @@ class TestLocalWorker(unittest.TestCase):
             pass
         try:
             cls.paths_ctx.__exit__(None, None, None)
+            from controller.ha_helper import get_ha_manager
+            get_ha_manager(force_reload=True)
         except Exception:
             pass
         shutil.rmtree(cls.test_dir, ignore_errors=True)
@@ -451,6 +455,48 @@ class TestLocalWorker(unittest.TestCase):
         self.assertNotIn("super_secret", redacted["password"])
         self.assertEqual(redacted["safe_param"], "safe_value")
         self.assertIn("[REDACTED]", redacted["nested"]["auth_key"])
+
+    def test_11_failsafe_offline_resync_and_404_re_enroll(self):
+        """Verify LocalWorker failsafe resync discovers live leader from controller.json['urls'] and auto-re-enrolls on 404."""
+        # Configure controller.json with a dead primary URL and the real controller in 'urls'
+        (self.config_dir / "controller.json").write_text(
+            json.dumps({
+                "url": "http://127.0.0.1:59998",
+                "urls": ["http://127.0.0.1:59998", self.controller_url],
+            }),
+            encoding="utf-8",
+        )
+        # Pre-populate stale registration pointing to an unregistered/expired token
+        reg_file = self.runtime_dir / "registration.json"
+        reg_file.write_text(
+            json.dumps({
+                "registered": True,
+                "node_id": "server-test-offline-resync",
+                "node_name": "offline-node",
+                "controller_url": "http://127.0.0.1:59998",
+                "auth_token": "stale-token-from-days-ago",
+            }),
+            encoding="utf-8",
+        )
+
+        worker = LocalWorker(
+            node_id="server-test-offline-resync",
+            enrollment_token=self.enrollment_token,
+            config_dir=self.config_dir,
+            runtime_dir=self.runtime_dir,
+        )
+        self.assertIn(self.controller_url, worker.candidate_controller_urls)
+
+        res = worker.resync()
+        self.assertEqual(res["status"], "resynced")
+        self.assertEqual(res["controller_url"], self.controller_url)
+        self.assertNotEqual(worker.auth_token, "stale-token-from-days-ago")
+
+        # Persisted controller.json and registration.json should now point to live leader
+        updated_ctrl = json.loads((self.config_dir / "controller.json").read_text(encoding="utf-8"))
+        self.assertEqual(updated_ctrl["url"], self.controller_url)
+        hb = worker.send_heartbeat()
+        self.assertIn("timestamp", hb)
 
 
 if __name__ == "__main__":

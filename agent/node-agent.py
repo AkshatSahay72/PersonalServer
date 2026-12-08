@@ -1391,6 +1391,86 @@ def cmd_onboard(args):
     return 0
 
 
+def cmd_resync(args):
+    """Failsafe offline recovery: discovers active leader, syncs tokens/peers via /ha/sync, and re-enrolls if needed."""
+    candidates = get_candidate_controller_urls()
+    arg_ctrl = getattr(args, "controller", None)
+    if arg_ctrl:
+        candidates = [arg_ctrl.rstrip("/")] + [u for u in candidates if u != arg_ctrl.rstrip("/")]
+
+    active_url = None
+    leader_info = None
+    try:
+        from config.ha_manager import find_active_leader
+        active_url, leader_info = find_active_leader(candidates)
+    except Exception:
+        pass
+
+    if not active_url:
+        active_url = candidates[0] if candidates else get_default_controller_url()
+
+    active_url = active_url.rstrip("/")
+    reg_state = load_registration_state() or {}
+    auth_token = reg_state.get("auth_token", "")
+    enrollment_token = get_enrollment_token(getattr(args, "token", None))
+
+    synced = []
+    for tok in [t for t in (auth_token, enrollment_token) if t]:
+        try:
+            req = urllib.request.Request(
+                f"{active_url}/ha/sync",
+                headers={"Authorization": f"Bearer {tok}", "User-Agent": "PersonalServer-Agent/1.0"}
+            )
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                snap = json.loads(resp.read().decode("utf-8"))
+                new_et = (snap.get("enrollment_token") or "").strip()
+                if new_et and new_et != enrollment_token:
+                    SECRETS_DIR.mkdir(parents=True, exist_ok=True)
+                    ENROLLMENT_TOKEN_FILE.write_text(new_et + "\n", encoding="utf-8")
+                    enrollment_token = new_et
+                    synced.append("enrollment_token")
+                cf_tok = (snap.get("cloudflared_token") or "").strip()
+                cf_file = SECRETS_DIR / "cloudflared.token"
+                if cf_tok and cf_file.exists():
+                    cur_cf = cf_file.read_text(encoding="utf-8").strip()
+                    if cf_tok != cur_cf:
+                        cf_file.write_text(cf_tok + "\n", encoding="utf-8")
+                        synced.append("cloudflared_token")
+                c_urls = list(snap.get("candidate_urls") or [])
+                voters_map = (snap.get("voters") or {}).get("voters", {})
+                for v in voters_map.values():
+                    if isinstance(v, dict) and v.get("url"):
+                        c_urls.append(v["url"])
+                merged = [active_url]
+                for u in c_urls + candidates:
+                    cu = str(u).strip().rstrip("/")
+                    if cu and cu not in merged:
+                        merged.append(cu)
+                CONTROLLER_JSON.parent.mkdir(parents=True, exist_ok=True)
+                ctrl_obj = {"url": active_url, "urls": merged}
+                if CONTROLLER_JSON.exists():
+                    try:
+                        existing_ctrl = json.loads(CONTROLLER_JSON.read_text(encoding="utf-8"))
+                        if isinstance(existing_ctrl, dict):
+                            existing_ctrl.update(ctrl_obj)
+                            ctrl_obj = existing_ctrl
+                    except Exception:
+                        pass
+                CONTROLLER_JSON.write_text(json.dumps(ctrl_obj, indent=2), encoding="utf-8")
+                synced.append("controller_urls")
+                break
+        except Exception:
+            continue
+
+    if reg_state:
+        reg_state["controller_url"] = active_url
+        save_registration_state(reg_state)
+
+    rc = cmd_register(argparse.Namespace(controller=active_url, token=enrollment_token))
+    print(f"Failsafe resync -> Leader: {active_url} | Synced: {synced} | Register exit: {rc}")
+    return rc
+
+
 def cmd_registration_status(args):
     reg_state = load_registration_state()
 
@@ -1816,6 +1896,10 @@ def main():
     p_reg.add_argument("--controller", help="Controller URL (e.g. http://127.0.0.1:8000)")
     p_reg.add_argument("--token", help="Enrollment secret token")
 
+    p_resync = subparsers.add_parser("resync", help="Failsafe offline recovery: discover leader, sync tokens/peers, and re-enroll")
+    p_resync.add_argument("--controller", help="Optional controller URL hint")
+    p_resync.add_argument("--token", help="Optional enrollment token override")
+
     p_onboard = subparsers.add_parser("onboard", help="Automatically onboard and register this node with a controller")
     p_onboard.add_argument("--controller", help="Controller URL (e.g. http://127.0.0.1:8000)")
     p_onboard.add_argument("--code", required=True, help="One-time onboarding code (PS-XXXX-XXXX)")
@@ -1856,6 +1940,7 @@ def main():
         "stop": cmd_stop,
         "restart": cmd_restart,
         "register": cmd_register,
+        "resync": cmd_resync,
         "onboard": cmd_onboard,
         "heartbeat": cmd_heartbeat,
         "registration-status": cmd_registration_status,

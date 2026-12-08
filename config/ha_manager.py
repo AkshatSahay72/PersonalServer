@@ -379,6 +379,7 @@ def find_active_leader(
     Returns (leader_url, status_dict) or (None, None).
     """
     ha_responded = set()
+    referred_leaders = []
     for raw_url in candidate_urls:
         url = raw_url.rstrip("/")
         if (exclude_url and url == exclude_url.rstrip("/")) or is_local_url(url, exclude_url):
@@ -393,12 +394,29 @@ def find_active_leader(
                     data = json.loads(resp.read().decode("utf-8"))
                     if data.get("role") == HAState.LEADER and data.get("lease_valid", True):
                         return url, data
+                    ref = (data.get("leader_url") or "").rstrip("/")
+                    if ref and ref not in ha_responded and data.get("leader_online", True):
+                        referred_leaders.append(ref)
         except urllib.error.HTTPError as e:
             if e.code != 404:
                 ha_responded.add(url)
         except Exception:
             # Connection refused, timeout, or unreachable: mark so we don't redundantly probe /health
             ha_responded.add(url)
+
+    # Probe any active leader referred by a reachable standby/peer
+    for ref_url in referred_leaders:
+        if (exclude_url and ref_url == exclude_url.rstrip("/")) or is_local_url(ref_url, exclude_url):
+            continue
+        try:
+            req = urllib.request.Request(f"{ref_url}/ha/status", headers={"User-Agent": "PersonalServer-HAFinder/1.0"})
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                if resp.status == 200:
+                    data = json.loads(resp.read().decode("utf-8"))
+                    if data.get("role") == HAState.LEADER and data.get("lease_valid", True):
+                        return ref_url, data
+        except Exception:
+            pass
 
     # Fallback: check /health ONLY on candidates whose /ha/status did not answer (legacy non-HA controller).
     # Never promote a controller whose /ha/status explicitly reported STANDBY/non-leader.

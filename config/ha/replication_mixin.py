@@ -277,12 +277,20 @@ class ReplicationMixin:
 
             cf_token_val = self._read_local_cloudflared_token()
             self._cached_cloudflared_token = cf_token_val
+            et_val = None
+            try:
+                et_file = getattr(p, "enrollment_token_file", p.secrets_dir / "enrollment.token")
+                if et_file.exists():
+                    et_val = et_file.read_text(encoding="utf-8").strip() or None
+            except Exception:
+                pass
 
             return {
                 "term": self.current_term,
                 "state_version": self.state_version,
                 "leader_id": self.node_id,
                 "leader_url": self.node_url,
+                "candidate_urls": list(getattr(self, "candidate_urls", []) or []),
                 "nodes": read_json_safe(p.nodes_file, {"cluster_name": "PersonalServer", "nodes": {}}),
                 "jobs": read_json_safe(p.jobs_file, {"jobs": {}}),
                 "apps": read_json_safe(p.apps_file, {"applications": {}}),
@@ -292,6 +300,7 @@ class ReplicationMixin:
                 "onboarding_codes": read_json_safe(p.onboarding_codes_file, {"codes": {}}),
                 "voters": read_json_safe(getattr(p, "voters_file", p.data_dir / "voters.json"), {"voters": {}}),
                 "cloudflared_token": cf_token_val,
+                "enrollment_token": et_val,
                 "timestamp": get_current_iso_timestamp()
             }
 
