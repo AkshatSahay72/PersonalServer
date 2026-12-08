@@ -1255,6 +1255,8 @@ window.openPreviewModal = async function(itemRelPath) {
 
   const prevBtn = document.getElementById("preview-prev-btn");
   const nextBtn = document.getElementById("preview-next-btn");
+  const stagePrev = document.getElementById("preview-stage-prev");
+  const stageNext = document.getElementById("preview-stage-next");
   const counterEl = document.getElementById("preview-nav-counter");
   const hasMultiple = currentPreviewList.length > 1 && currentPreviewIndex !== -1;
   if (prevBtn) {
@@ -1264,6 +1266,14 @@ window.openPreviewModal = async function(itemRelPath) {
   if (nextBtn) {
     nextBtn.style.display = hasMultiple ? "inline-flex" : "none";
     nextBtn.disabled = currentPreviewIndex >= currentPreviewList.length - 1;
+  }
+  if (stagePrev) {
+    stagePrev.style.display = hasMultiple ? "flex" : "none";
+    stagePrev.disabled = currentPreviewIndex <= 0;
+  }
+  if (stageNext) {
+    stageNext.style.display = hasMultiple ? "flex" : "none";
+    stageNext.disabled = currentPreviewIndex >= currentPreviewList.length - 1;
   }
   if (counterEl) {
     counterEl.style.display = hasMultiple ? "inline-block" : "none";

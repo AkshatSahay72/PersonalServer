@@ -4,16 +4,187 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>PersonalServer — Shared Folder</title>
-  <link rel="stylesheet" href="/static/style.css?v=1.8.2" />
   <style>
+    :root {
+      --bg-app: #0d1117;
+      --bg-panel: #0d1117;
+      --bg-panel-header: #161b22;
+      --bg-input: #161b22;
+      --bg-active: #1f2937;
+      --bg-row-hover: #161b22;
+      --border-color: #21262d;
+      --border-subtle: #1b2028;
+      --border-focus: #58a6ff;
+      --text-main: #e6edf3;
+      --text-muted: #8b949e;
+      --text-dim: #6e7681;
+      --accent: #58a6ff;
+      --radius: 6px;
+      --topbar-height: 48px;
+      --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+
     body {
       margin: 0;
       min-height: 100vh;
-      background-color: var(--bg-app, #0d1117);
-      color: var(--text-main, #e6edf3);
+      background-color: var(--bg-app);
+      color: var(--text-main);
+      font-family: var(--font-sans);
+      font-size: 13px;
       display: flex;
       flex-direction: column;
       overflow: hidden;
+    }
+
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .mono { font-family: var(--font-mono); }
+    .cell-muted { color: var(--text-muted); }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 5px 12px;
+      border-radius: var(--radius);
+      border: 1px solid var(--border-color);
+      background-color: var(--bg-input);
+      color: var(--text-main);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      text-decoration: none;
+      white-space: nowrap;
+    }
+    .btn:hover:not(:disabled) { background-color: var(--bg-active); border-color: var(--text-dim); text-decoration: none; }
+    .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+    .btn-sm { padding: 3px 9px; font-size: 11px; height: 26px; }
+    .btn-primary { background-color: #238636; border-color: #2ea043; color: #fff; }
+    .btn-primary:hover:not(:disabled) { background-color: #2ea043; border-color: #3fb950; }
+
+    .explorer-frame {
+      display: flex;
+      flex-direction: column;
+      background-color: var(--bg-panel);
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius);
+      overflow: hidden;
+    }
+    .explorer-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 10px;
+      background-color: var(--bg-panel-header);
+      border-bottom: 1px solid var(--border-color);
+      flex-wrap: nowrap;
+      overflow-x: auto;
+    }
+    .explorer-nav-group-left { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
+    .explorer-nav-buttons { display: inline-flex; gap: 2px; flex-shrink: 0; }
+    .explorer-icon-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 26px;
+      height: 26px;
+      background-color: var(--bg-input);
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius);
+      color: var(--text-main);
+      font-size: 13px;
+      cursor: pointer;
+      padding: 0;
+      line-height: 1;
+      flex-shrink: 0;
+    }
+    .explorer-icon-btn:hover:not(:disabled) { background-color: var(--bg-active); border-color: var(--text-dim); }
+    .explorer-icon-btn:disabled { opacity: 0.35; cursor: not-allowed; color: var(--text-muted); }
+    .explorer-address-bar {
+      flex: 1;
+      min-width: 140px;
+      height: 26px;
+      background-color: var(--bg-input);
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius);
+      display: flex;
+      align-items: center;
+      padding: 0 8px;
+      gap: 6px;
+      overflow: hidden;
+    }
+    .explorer-bar-icon { font-size: 12px; color: var(--text-dim); flex-shrink: 0; }
+    .storage-breadcrumbs {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 11px;
+      overflow-x: auto;
+      white-space: nowrap;
+    }
+    .crumb { color: var(--text-muted); cursor: pointer; }
+    .crumb:hover { color: var(--text-main); }
+    .crumb.current { color: var(--text-main); font-weight: 600; cursor: default; }
+    .explorer-nav-group-right { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+    .explorer-search-box {
+      position: relative;
+      display: flex;
+      align-items: center;
+      background-color: var(--bg-input);
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius);
+      height: 26px;
+      padding: 0 8px;
+      gap: 6px;
+      width: 190px;
+    }
+    .explorer-search-box .search-icon { font-size: 11px; color: var(--text-dim); }
+    .explorer-search-box input {
+      background: transparent;
+      border: none;
+      outline: none;
+      color: var(--text-main);
+      font-size: 11px;
+      width: 100%;
+    }
+    .explorer-main { flex: 1; display: flex; flex-direction: column; min-width: 0; background-color: var(--bg-panel); }
+    .explorer-table-container { flex: 1; overflow-y: auto; }
+    .explorer-table { width: 100%; border-collapse: collapse; }
+    .explorer-table th {
+      position: sticky;
+      top: 0;
+      background-color: var(--bg-panel-header);
+      z-index: 1;
+      text-align: left;
+      padding: 9px 14px;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      color: var(--text-muted);
+      border-bottom: 1px solid var(--border-color);
+    }
+    .explorer-table td { padding: 9px 14px; font-size: 12px; white-space: nowrap; }
+    .explorer-table tbody tr { cursor: pointer; user-select: none; border-bottom: 1px solid var(--border-subtle); }
+    .explorer-table tbody tr:hover { background-color: var(--bg-row-hover); }
+    .explorer-table tbody tr.selected { background-color: var(--bg-active); }
+    .explorer-table .file-name-cell { display: flex; align-items: center; gap: 8px; }
+    .explorer-table .file-icon { font-size: 13px; width: 16px; text-align: center; flex-shrink: 0; }
+    .explorer-row-actions { display: inline-flex; gap: 6px; }
+    .explorer-footer {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 6px 14px;
+      font-size: 11px;
+      color: var(--text-muted);
+      background-color: var(--bg-panel-header);
+      border-top: 1px solid var(--border-color);
     }
 
     .share-shell {
@@ -194,32 +365,35 @@
       position: absolute;
       top: 50%;
       transform: translateY(-50%);
-      width: 38px;
-      height: 52px;
-      border-radius: 6px;
-      border: 1px solid var(--border-color, #30363d);
-      background: rgba(13, 17, 23, 0.85);
+      width: 52px;
+      height: 88px;
+      border-radius: 10px;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      background: rgba(13, 17, 23, 0.72);
+      backdrop-filter: blur(6px);
       color: var(--text-main, #e6edf3);
-      font-size: 18px;
+      font-size: 32px;
+      line-height: 1;
       cursor: pointer;
       display: flex;
       align-items: center;
       justify-content: center;
       z-index: 5;
+      transition: background 0.15s ease, border-color 0.15s ease;
     }
 
     .preview-nav-arrow:hover:not(:disabled) {
-      background: var(--bg-active, #1f6feb33);
-      border-color: var(--accent, #58a6ff);
+      background: rgba(31, 111, 235, 0.35);
+      border-color: rgba(88, 166, 255, 0.75);
     }
 
     .preview-nav-arrow:disabled {
-      opacity: 0.25;
+      opacity: 0.22;
       cursor: not-allowed;
     }
 
-    .preview-nav-arrow.prev { left: 14px; }
-    .preview-nav-arrow.next { right: 14px; }
+    .preview-nav-arrow.prev { left: 16px; }
+    .preview-nav-arrow.next { right: 16px; }
   </style>
 </head>
 <body>
@@ -609,7 +783,7 @@
         // Size cell
         const tdSize = document.createElement("td");
         tdSize.className = "mono cell-muted";
-        tdSize.textContent = item.is_dir ? "-" : formatBytes(item.size_bytes);
+        tdSize.textContent = item.is_dir ? "-" : formatBytes(item.size_bytes ?? item.size ?? 0);
 
         // Modified cell
         const tdMod = document.createElement("td");

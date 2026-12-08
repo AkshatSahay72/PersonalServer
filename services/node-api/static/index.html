@@ -1512,10 +1512,12 @@
         </div>
       </div>
       <div class="modal-body storage-preview-modal-body" id="preview-modal-body">
+        <button type="button" id="preview-stage-prev" class="preview-gallery-arrow prev" onclick="navigatePreview(-1)" title="Previous (←)" style="display:none;">‹</button>
         <div class="preview-loading-spinner" id="preview-modal-loading" style="display:none;">
           <span class="pulse-spinner"></span> Loading preview...
         </div>
         <div id="preview-modal-content" class="preview-content-container"></div>
+        <button type="button" id="preview-stage-next" class="preview-gallery-arrow next" onclick="navigatePreview(1)" title="Next (→)" style="display:none;">›</button>
       </div>
       <div class="modal-footer" style="display: flex; justify-content: space-between; align-items: center;">
         <span class="mono cell-muted" id="preview-modal-meta" style="font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 75%;">Path: -</span>
