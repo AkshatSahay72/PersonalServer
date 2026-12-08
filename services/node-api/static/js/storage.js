@@ -74,7 +74,7 @@ async function loadStorageNodes() {
   }
 }
 
-window.switchStorageNode = function(nodeNameOrId) {
+window.switchStorageNode = function (nodeNameOrId) {
   selectedStorageNode = (nodeNameOrId === "auto") ? null : nodeNameOrId;
   currentPath = "";
   pathHistory = [""];
@@ -126,7 +126,7 @@ document.getElementById("storage-filter-input")?.addEventListener("input", (e) =
 });
 
 // Quick access shortcut navigation
-window.navigateToShortcut = function(navPath) {
+window.navigateToShortcut = function (navPath) {
   loadStorage(navPath, selectedStorageNode, true);
 };
 
@@ -240,8 +240,8 @@ async function loadStorage(path = "", node = selectedStorageNode, pushHistory = 
   }
 
   try {
-    const listUrl = isLocal 
-      ? `/storage/list?path=${encodeURIComponent(path)}` 
+    const listUrl = isLocal
+      ? `/storage/list?path=${encodeURIComponent(path)}`
       : `/storage/list?node=${encodeURIComponent(node)}&path=${encodeURIComponent(path)}`;
 
     const data = await apiFetch(listUrl);
@@ -251,7 +251,7 @@ async function loadStorage(path = "", node = selectedStorageNode, pushHistory = 
     // Fetch usage statistics for footer status bar
     const usageUrl = isLocal ? `/storage/usage` : `/storage/usage?node=${encodeURIComponent(node)}`;
     const usage = await apiFetch(usageUrl).catch(() => null);
-    
+
     const leftStats = document.getElementById("storage-footer-stats-left");
     const rightStats = document.getElementById("storage-footer-stats-right");
     const oldFooter = document.getElementById("storage-footer-stats");
@@ -358,10 +358,10 @@ function renderStorageTable() {
         <td>
           <div class="file-name-cell">
             <span class="file-icon">${icon}</span>
-            ${isDir 
-              ? `<a href="javascript:void(0)" class="mono" style="font-weight: 500;" onclick="event.stopPropagation(); loadStorage(decodeURIComponent('${safeJsPath}'), '${node}', true)">${escapeHtml(item.name)}</a>`
-              : `<span class="mono">${escapeHtml(item.name)}</span>`
-            }
+            ${isDir
+        ? `<a href="javascript:void(0)" class="mono" style="font-weight: 500;" onclick="event.stopPropagation(); loadStorage(decodeURIComponent('${safeJsPath}'), '${node}', true)">${escapeHtml(item.name)}</a>`
+        : `<span class="mono">${escapeHtml(item.name)}</span>`
+      }
           </div>
         </td>
         <td class="cell-muted">${typeCategory}</td>
@@ -383,7 +383,7 @@ function renderStorageTable() {
   }).join("");
 }
 
-window.selectStorageRow = function(event, itemName) {
+window.selectStorageRow = function (event, itemName) {
   selectedItemName = itemName;
   document.querySelectorAll(".explorer-row").forEach(tr => tr.classList.remove("selected"));
   const row = event.currentTarget;
@@ -409,7 +409,7 @@ function renderBreadcrumbs(path) {
 }
 
 // Download folder as ZIP handler
-window.downloadFolderZip = async function(event, path, node, folderName) {
+window.downloadFolderZip = async function (event, path, node, folderName) {
   if (event) {
     event.stopPropagation();
     event.preventDefault();
@@ -551,7 +551,7 @@ let folderUploadState = {
   abortController: null
 };
 
-window.openFolderUploadModal = function() {
+window.openFolderUploadModal = function () {
   const modal = document.getElementById("storage-upload-modal-backdrop");
   if (!modal) return;
   modal.style.display = "flex";
@@ -566,7 +566,7 @@ window.openFolderUploadModal = function() {
   document.getElementById("upload-overwrite-retry-btn").style.display = "none";
 };
 
-window.closeFolderUploadModal = function() {
+window.closeFolderUploadModal = function () {
   if (folderUploadState.active && !folderUploadState.cancelled && folderUploadState.completedCount < folderUploadState.files.length) {
     if (confirm("Upload is currently in progress. Cancel remaining uploads?")) {
       cancelFolderUpload();
@@ -579,18 +579,18 @@ window.closeFolderUploadModal = function() {
   folderUploadState.active = false;
 };
 
-window.cancelFolderUpload = function() {
+window.cancelFolderUpload = function () {
   folderUploadState.cancelled = true;
   document.getElementById("upload-cancel-btn").disabled = true;
   document.getElementById("upload-progress-status").textContent = "Cancelling remaining uploads...";
   if (folderUploadState.abortController) {
     try {
       folderUploadState.abortController.abort();
-    } catch (e) {}
+    } catch (e) { }
   }
 };
 
-window.handleFolderUpload = async function(fileList, overwrite = false) {
+window.handleFolderUpload = async function (fileList, overwrite = false) {
   if (!fileList || fileList.length === 0) return;
   const files = Array.from(fileList);
 
@@ -608,7 +608,7 @@ window.handleFolderUpload = async function(fileList, overwrite = false) {
   await executeFolderUploadQueue(overwrite);
 };
 
-window.retryFailedUploads = async function(overwrite = false) {
+window.retryFailedUploads = async function (overwrite = false) {
   const retryFiles = folderUploadState.failedQueue.map(item => item.file);
   if (retryFiles.length === 0) return;
 
@@ -859,7 +859,7 @@ async function handleCreateFolder() {
 }
 
 // Rename item (using custom modal)
-window.renameItem = async function(itemRelPath) {
+window.renameItem = async function (itemRelPath) {
   const oldName = itemRelPath.split("/").pop();
   const newName = await showCustomPrompt({
     title: "Rename item",
@@ -897,7 +897,7 @@ window.renameItem = async function(itemRelPath) {
 };
 
 // Delete item (using custom modal)
-window.deleteItem = async function(itemRelPath, isDir) {
+window.deleteItem = async function (itemRelPath, isDir) {
   const itemName = itemRelPath.split("/").pop();
   const confirmed = await showCustomConfirm({
     title: `Delete ${isDir ? 'Folder' : 'File'}`,
@@ -924,7 +924,7 @@ window.deleteItem = async function(itemRelPath, isDir) {
 };
 
 // View Storage Item Properties (Windows Explorer Style)
-window.viewStorageProperties = function(itemRelPath, isDir) {
+window.viewStorageProperties = function (itemRelPath, isDir) {
   const itemName = itemRelPath.split("/").pop();
   const item = cachedStorageItems.find(i => i.name === itemName);
 
@@ -969,18 +969,18 @@ window.viewStorageProperties = function(itemRelPath, isDir) {
   panel.scrollIntoView({ behavior: "smooth" });
 };
 
-window.closeStorageProperties = function() {
+window.closeStorageProperties = function () {
   const panel = document.getElementById("storage-properties-panel");
   if (panel) panel.style.display = "none";
 };
 
-window.previewCurrentPropsItem = function() {
+window.previewCurrentPropsItem = function () {
   const propsPreviewBtn = document.getElementById("storage-props-preview-btn");
   const path = propsPreviewBtn?.getAttribute("data-item-path");
   if (path) openPreviewModal(path);
 };
 
-window.shareCurrentPropsItem = function() {
+window.shareCurrentPropsItem = function () {
   const propsShareBtn = document.getElementById("storage-props-share-btn");
   const path = propsShareBtn?.getAttribute("data-item-path");
   if (path) openShareModal(path);
@@ -993,7 +993,7 @@ window.shareCurrentPropsItem = function() {
 let currentSharingPath = null;
 let currentSharingIsDir = false;
 
-window.openShareModal = async function(itemRelPath, isDir = false) {
+window.openShareModal = async function (itemRelPath, isDir = false) {
   currentSharingPath = itemRelPath;
   currentSharingIsDir = Boolean(isDir);
   const itemName = itemRelPath.split("/").pop();
@@ -1069,14 +1069,14 @@ window.openShareModal = async function(itemRelPath, isDir = false) {
   }
 };
 
-window.closeShareModal = function() {
+window.closeShareModal = function () {
   const backdrop = document.getElementById("storage-share-modal-backdrop");
   if (backdrop) backdrop.style.display = "none";
   currentSharingPath = null;
   currentSharingIsDir = false;
 };
 
-window.toggleFileSharing = async function(event) {
+window.toggleFileSharing = async function (event) {
   if (!currentSharingPath) return;
 
   const toggleInput = document.getElementById("share-toggle-input");
@@ -1143,7 +1143,7 @@ window.toggleFileSharing = async function(event) {
   }
 };
 
-window.toggleShareUploadPermission = async function(event) {
+window.toggleShareUploadPermission = async function (event) {
   if (!currentSharingPath || !currentSharingIsDir) return;
   const allowUpload = !!event.target.checked;
   const urlInput = document.getElementById("share-url-input");
@@ -1186,13 +1186,13 @@ function _updateSharePinUI(pinProtected) {
   if (pinInput && !pinProtected) pinInput.value = "";
 }
 
-window.toggleSharePinVisibility = function() {
+window.toggleSharePinVisibility = function () {
   const pinInput = document.getElementById("share-pin-input");
   if (!pinInput) return;
   pinInput.type = pinInput.type === "password" ? "text" : "password";
 };
 
-window.saveSharePin = async function() {
+window.saveSharePin = async function () {
   if (!currentSharingPath) return;
   const pinInput = document.getElementById("share-pin-input");
   const errorEl = document.getElementById("share-modal-error");
@@ -1232,7 +1232,7 @@ window.saveSharePin = async function() {
   }
 };
 
-window.clearSharePin = async function() {
+window.clearSharePin = async function () {
   if (!currentSharingPath) return;
   const errorEl = document.getElementById("share-modal-error");
   if (errorEl) { errorEl.style.display = "none"; errorEl.textContent = ""; }
@@ -1258,7 +1258,7 @@ window.clearSharePin = async function() {
   }
 };
 
-window.copyShareTokenUrl = function() {
+window.copyShareTokenUrl = function () {
   const urlInput = document.getElementById("share-url-input");
   const btn = document.getElementById("share-copy-token-btn");
   const tokenUrl = currentShareTokenUrl || urlInput?.value;
@@ -1268,10 +1268,10 @@ window.copyShareTokenUrl = function() {
       btn.textContent = "Copied!";
       setTimeout(() => { btn.textContent = "Copy Token URL"; }, 1800);
     }
-  }).catch(() => {});
+  }).catch(() => { });
 };
 
-window.copyShareUrl = async function() {
+window.copyShareUrl = async function () {
   const urlInput = document.getElementById("share-url-input");
   const copyBtn = document.getElementById("share-copy-btn");
   const errorEl = document.getElementById("share-modal-error");
@@ -1334,7 +1334,7 @@ function _prefetchAdjacentImages(idx) {
   });
 }
 
-window.navigatePreview = function(delta) {
+window.navigatePreview = function (delta) {
   if (!currentPreviewList.length) return;
   const nextIdx = currentPreviewIndex + delta;
   if (nextIdx >= 0 && nextIdx < currentPreviewList.length) {
@@ -1354,7 +1354,7 @@ window.addEventListener("keydown", (e) => {
   }
 });
 
-window.openPreviewModal = async function(itemRelPath) {
+window.openPreviewModal = async function (itemRelPath) {
   currentPreviewPath = itemRelPath;
   currentPreviewList = _buildPreviewList();
   currentPreviewIndex = currentPreviewList.indexOf(itemRelPath);
@@ -1422,13 +1422,21 @@ window.openPreviewModal = async function(itemRelPath) {
   if (contentEl) contentEl.innerHTML = "";
 
   const imageExts = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico"];
-  const textExts = ["txt", "md", "markdown", "json", "yaml", "yml", "py", "js", "css", "sh", "log", "conf", "ini", "env", "csv", "sql", "toml"];
+  const richDocExts = ["docx", "pptx", "xlsx", "csv", "tsv", "ipynb", "zip", "tar", "gz", "tgz", "md", "markdown"];
+  const textExts = ["txt", "json", "yaml", "yml", "py", "js", "ts", "css", "sh", "log", "conf", "ini", "env", "sql", "toml"];
   const safeSourceExts = ["html", "htm", "svg", "xhtml", "xml"];
   const audioExts = ["mp3", "wav", "ogg", "m4a", "flac"];
-  const videoExts = ["mp4", "webm", "ogv"];
+  const videoExts = ["mp4", "webm", "ogv", "mov", "m4v"];
 
   try {
-    if (ext === "pdf") {
+    if (richDocExts.includes(ext)) {
+      const docUrl = `/storage/preview-doc?path=${encodeURIComponent(itemRelPath)}${nodeParam}`;
+      const resp = await fetch(docUrl);
+      if (!resp.ok) throw new Error(`Document preview returned HTTP ${resp.status}`);
+      const docData = await resp.json();
+      if (loadingEl) loadingEl.style.display = "none";
+      _renderRichDocHtml(docData, contentEl);
+    } else if (ext === "pdf") {
       // PDF Viewer via native browser PDF viewer inside iframe
       if (loadingEl) loadingEl.style.display = "none";
       contentEl.innerHTML = `
@@ -1496,11 +1504,11 @@ window.openPreviewModal = async function(itemRelPath) {
             try {
               const probe = await fetch(transcodeUrl, { method: "GET", headers: { Range: "bytes=0-1" } });
               if (probe.ok) {
-                if (probe.body) probe.body.cancel().catch(() => {});
+                if (probe.body) probe.body.cancel().catch(() => { });
                 vidEl.src = transcodeUrl;
                 return;
               }
-            } catch (_) {}
+            } catch (_) { }
             if (noticeEl) {
               noticeEl.textContent = "Browser cannot decode this video codec (e.g. HEVC/H.265) natively — playing audio track. Download the file or install ffmpeg on the node for live H.264 streaming.";
               noticeEl.style.display = "block";
@@ -1537,7 +1545,131 @@ window.openPreviewModal = async function(itemRelPath) {
   }
 };
 
-window.closePreviewModal = function() {
+function _renderRichDocHtml(docData, container) {
+  if (!container) return;
+  const kind = docData?.kind || "";
+  if (kind === "pptx") {
+    const slides = docData.slides || [];
+    if (!slides.length) {
+      container.innerHTML = `<div class="cell-muted mono" style="padding:24px;">No slide text found in presentation.</div>`;
+      return;
+    }
+    let idx = 0;
+    const renderSlide = () => {
+      const s = slides[idx];
+      const bulletsHtml = (s.bullets || []).map(b => `<li style="margin-bottom:8px; line-height:1.5;">${escapeHtml(b)}</li>`).join("");
+      const notesHtml = s.notes ? `<div class="mono cell-muted" style="margin-top:16px; padding:10px 12px; background:rgba(255,255,255,0.03); border-left:3px solid #58a6ff; border-radius:4px; font-size:11px;"><strong>Speaker Notes:</strong> ${escapeHtml(s.notes)}</div>` : "";
+      container.innerHTML = `
+        <div style="width:min(820px,95%); margin:0 auto; display:flex; flex-direction:column; gap:12px;">
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <span class="badge badge-secondary mono">Slide ${idx + 1} of ${slides.length}</span>
+            <div style="display:flex; gap:6px;">
+              <button type="button" class="btn btn-sm" id="slide-prev-btn" ${idx <= 0 ? "disabled" : ""}>← Prev Slide</button>
+              <button type="button" class="btn btn-sm" id="slide-next-btn" ${idx >= slides.length - 1 ? "disabled" : ""}>Next Slide →</button>
+            </div>
+          </div>
+          <div style="background:#161b22; border:1px solid #30363d; border-radius:8px; padding:28px 32px; min-height:320px; box-shadow:0 12px 32px rgba(0,0,0,0.4);">
+            <h2 style="margin:0 0 18px; font-size:20px; color:#e6edf3; border-bottom:1px solid #21262d; padding-bottom:12px;">${escapeHtml(s.title || `Slide ${idx + 1}`)}</h2>
+            <ul style="margin:0; padding-left:20px; color:#c9d1d9; font-size:14px;">${bulletsHtml || '<li class="cell-muted">(No body text)</li>'}</ul>
+            ${notesHtml}
+          </div>
+        </div>
+      `;
+      document.getElementById("slide-prev-btn")?.addEventListener("click", () => { if (idx > 0) { idx--; renderSlide(); } });
+      document.getElementById("slide-next-btn")?.addEventListener("click", () => { if (idx < slides.length - 1) { idx++; renderSlide(); } });
+    };
+    renderSlide();
+    return;
+  }
+
+  if (kind === "docx") {
+    const blocks = docData.blocks || [];
+    const bodyHtml = blocks.map(b => {
+      if (b.type === "heading") {
+        const sz = b.level === 1 ? "20px" : b.level === 2 ? "17px" : "15px";
+        return `<div style="font-size:${sz}; font-weight:700; color:#e6edf3; margin:16px 0 8px;">${escapeHtml(b.text)}</div>`;
+      }
+      if (b.type === "table") {
+        const rowsHtml = (b.rows || []).map((r, ri) =>
+          `<tr>${r.map(c => ri === 0
+            ? `<th style="border:1px solid #30363d; padding:6px 10px; background:#161b22; text-align:left; font-size:12px;">${escapeHtml(c)}</th>`
+            : `<td style="border:1px solid #21262d; padding:6px 10px; font-size:12px;">${escapeHtml(c)}</td>`).join("")}</tr>`
+        ).join("");
+        return `<div style="overflow-x:auto; margin:12px 0;"><table style="border-collapse:collapse; width:100%;">${rowsHtml}</table></div>`;
+      }
+      return `<p style="margin:0 0 10px; line-height:1.6; color:#c9d1d9; font-size:13.5px;">${escapeHtml(b.text)}</p>`;
+    }).join("");
+    container.innerHTML = `
+      <div style="width:min(820px,95%); margin:0 auto; background:#161b22; border:1px solid #30363d; border-radius:8px; padding:26px 32px; max-height:74vh; overflow-y:auto;">
+        <div class="mono cell-muted" style="font-size:11px; margin-bottom:14px; padding-bottom:8px; border-bottom:1px solid #21262d;">Word Document Reader · ${docData.word_count || 0} words</div>
+        ${bodyHtml || '<div class="cell-muted mono">Empty document.</div>'}
+      </div>
+    `;
+    return;
+  }
+
+  if (kind === "xlsx") {
+    const sheets = docData.sheets || [];
+    if (!sheets.length) {
+      container.innerHTML = `<div class="cell-muted mono" style="padding:24px;">Empty spreadsheet.</div>`;
+      return;
+    }
+    let sIdx = 0;
+    const renderSheet = () => {
+      const sh = sheets[sIdx];
+      const tabsHtml = sheets.map((s, i) =>
+        `<button type="button" class="btn btn-sm ${i === sIdx ? "btn-primary" : ""}" data-sheet-idx="${i}">${escapeHtml(s.name)}</button>`
+      ).join("");
+      const rowsHtml = (sh.rows || []).map((r, ri) =>
+        `<tr>${r.map(c => ri === 0
+          ? `<th style="border:1px solid #30363d; padding:6px 10px; background:#161b22; text-align:left; font-size:11px; white-space:nowrap;">${escapeHtml(c)}</th>`
+          : `<td style="border:1px solid #21262d; padding:5px 10px; font-size:12px; white-space:nowrap;">${escapeHtml(c)}</td>`).join("")}</tr>`
+      ).join("");
+      container.innerHTML = `
+        <div style="width:96%; margin:0 auto; display:flex; flex-direction:column; gap:10px;">
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">${tabsHtml}</div>
+          <div style="overflow:auto; max-height:68vh; border:1px solid #30363d; border-radius:6px; background:#0d1117;">
+            <table class="mono" style="border-collapse:collapse; width:100%;">${rowsHtml}</table>
+          </div>
+        </div>
+      `;
+      container.querySelectorAll("[data-sheet-idx]").forEach(btn => {
+        btn.addEventListener("click", () => { sIdx = Number(btn.getAttribute("data-sheet-idx")); renderSheet(); });
+      });
+    };
+    renderSheet();
+    return;
+  }
+
+  if (kind === "archive") {
+    const entries = docData.entries || [];
+    const listHtml = entries.map(e =>
+      `<tr><td class="mono" style="padding:6px 10px; border-bottom:1px solid #21262d;">${e.is_dir ? "📁" : "📄"} ${escapeHtml(e.name)}</td><td class="mono cell-muted" style="padding:6px 10px; border-bottom:1px solid #21262d; text-align:right;">${e.is_dir ? "-" : formatBytes(e.size_bytes || 0)}</td></tr>`
+    ).join("");
+    container.innerHTML = `
+      <div style="width:min(760px,95%); margin:0 auto; background:#161b22; border:1px solid #30363d; border-radius:8px; padding:16px 20px; max-height:72vh; overflow-y:auto;">
+        <div class="mono cell-muted" style="font-size:11px; margin-bottom:10px;">Archive Contents (${docData.total_entries || entries.length} items)</div>
+        <table style="width:100%; border-collapse:collapse; font-size:12px;">${listHtml}</table>
+      </div>
+    `;
+    return;
+  }
+
+  if (kind === "ipynb") {
+    const cellsHtml = (docData.cells || []).map((c, i) => `
+      <div style="margin-bottom:12px; border:1px solid #30363d; border-radius:6px; overflow:hidden; background:#0d1117;">
+        <div class="mono cell-muted" style="font-size:10px; padding:4px 10px; background:#161b22; border-bottom:1px solid #21262d;">[${i + 1}] ${escapeHtml(c.cell_type)}</div>
+        <pre class="mono" style="margin:0; padding:10px 12px; font-size:12px; white-space:pre-wrap;">${escapeHtml(c.source)}</pre>
+      </div>
+    `).join("");
+    container.innerHTML = `<div style="width:min(860px,95%); margin:0 auto; max-height:74vh; overflow-y:auto;">${cellsHtml}</div>`;
+    return;
+  }
+
+  container.innerHTML = `<div class="preview-text-wrap"><pre class="preview-code mono">${escapeHtml(docData.text || "")}</pre></div>`;
+}
+
+window.closePreviewModal = function () {
   const backdrop = document.getElementById("storage-preview-modal-backdrop");
   const contentEl = document.getElementById("preview-modal-content");
   if (backdrop) backdrop.style.display = "none";

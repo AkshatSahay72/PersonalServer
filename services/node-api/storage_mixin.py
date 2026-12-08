@@ -583,8 +583,8 @@ class StorageMixin:
                     })
                     return True
 
-                # Action 2: File access / download / preview: /share/<share_id>/file, /download, /preview
-                if action in ("file", "download", "preview"):
+                # Action 2: File access / download / preview / preview-doc: /share/<share_id>/file, /download, /preview, /preview-doc
+                if action in ("file", "download", "preview", "preview-doc"):
                     if not is_local and remote_endpoint:
                         self.proxy_to_remote_storage(remote_endpoint, "GET", f"/share/{share_id}/{action}", query)
                         return True
@@ -617,6 +617,15 @@ class StorageMixin:
                         self.send_json(404, {"error": "File not found", "status": 404})
                         return True
 
+                    if action == "preview-doc":
+                        try:
+                            from doc_preview import render_rich_preview_json
+                            self.send_json(200, render_rich_preview_json(target_file))
+                        except ValueError as ve:
+                            self.send_json(400, {"error": str(ve)})
+                        except Exception as ex:
+                            self.send_json(500, {"error": f"Failed rendering document preview: {ex}"})
+                        return True
                     as_download = (action == "download") or (query.get("download", ["0"])[0] == "1")
                     if as_download:
                         self.serve_storage_file_download(target_file)
@@ -1144,7 +1153,8 @@ class StorageMixin:
             return True
 
         # 6b. Storage Subsystem: GET /storage/preview (Inline Document & Media Preview)
-        if path == "/storage/preview":
+        if path in ("/storage/preview", "/storage/preview-doc"):
+            is_doc_preview = (path == "/storage/preview-doc")
             target_node = query.get("node", [""])[0]
             req_path = query.get("path", [""])[0]
             if not req_path:
@@ -1166,7 +1176,7 @@ class StorageMixin:
                 return True
 
             if not is_local and remote_endpoint:
-                self.proxy_to_remote_storage(remote_endpoint, "GET", "/storage/preview", query)
+                self.proxy_to_remote_storage(remote_endpoint, "GET", path, query)
                 return True
 
             try:
@@ -1186,6 +1196,16 @@ class StorageMixin:
             # If not publicly shared, preview requires administrative or authenticated access
             if not is_shared and not self.check_auth():
                 self.send_json(401, {"error": "Unauthorized", "status": 401})
+                return True
+
+            if is_doc_preview:
+                try:
+                    from doc_preview import render_rich_preview_json
+                    self.send_json(200, render_rich_preview_json(target_file))
+                except ValueError as ve:
+                    self.send_json(400, {"error": str(ve)})
+                except Exception as ex:
+                    self.send_json(500, {"error": f"Failed rendering document preview: {ex}"})
                 return True
 
             self.serve_storage_file_inline(target_file, is_preview=True, transcode=(query.get("transcode", ["0"])[0] == "1"))

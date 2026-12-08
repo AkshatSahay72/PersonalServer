@@ -1420,6 +1420,59 @@ class TestStorageSharing(unittest.TestCase):
         st_open, _, _, _ = http_request(f"{self.base_url}/share/{sid}/list")
         self.assertEqual(st_open, 200)
 
+    def test_34_rich_document_and_archive_preview(self):
+        """Verify built-in .docx, .pptx, .xlsx, and .zip preview-doc endpoints work cleanly."""
+        import zipfile
+        # Create minimal valid .docx
+        docx_path = self.storage_dir / "sample.docx"
+        with zipfile.ZipFile(docx_path, "w") as zf:
+            zf.writestr(
+                "word/document.xml",
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                '<w:body><w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Project Title</w:t></w:r></w:p>'
+                '<w:p><w:r><w:t>Hello from docx preview</w:t></w:r></w:p></w:body></w:document>',
+            )
+        # Create minimal valid .pptx
+        pptx_path = self.storage_dir / "deck.pptx"
+        with zipfile.ZipFile(pptx_path, "w") as zf:
+            zf.writestr(
+                "ppt/slides/slide1.xml",
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
+                'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+                '<p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Intro Slide</a:t></a:r></a:p>'
+                '<a:p><a:r><a:t>Bullet one</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>',
+            )
+        # Create minimal .zip
+        zip_path = self.storage_dir / "bundle.zip"
+        with zipfile.ZipFile(zip_path, "w") as zf:
+            zf.writestr("readme.txt", "inside zip")
+
+        st_d, d_res, _, _ = http_request(
+            f"{self.base_url}/storage/preview-doc?path=sample.docx",
+            headers=self.auth_headers(),
+        )
+        self.assertEqual(st_d, 200)
+        self.assertEqual(d_res.get("kind"), "docx")
+        self.assertEqual(d_res["blocks"][0]["text"], "Project Title")
+
+        st_p, p_res, _, _ = http_request(
+            f"{self.base_url}/storage/preview-doc?path=deck.pptx",
+            headers=self.auth_headers(),
+        )
+        self.assertEqual(st_p, 200)
+        self.assertEqual(p_res.get("kind"), "pptx")
+        self.assertEqual(p_res["slides"][0]["title"], "Intro Slide")
+
+        st_z, z_res, _, _ = http_request(
+            f"{self.base_url}/storage/preview-doc?path=bundle.zip",
+            headers=self.auth_headers(),
+        )
+        self.assertEqual(st_z, 200)
+        self.assertEqual(z_res.get("kind"), "archive")
+        self.assertEqual(z_res["entries"][0]["name"], "readme.txt")
+
 
 if __name__ == "__main__":
     unittest.main()

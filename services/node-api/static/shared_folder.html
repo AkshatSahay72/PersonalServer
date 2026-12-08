@@ -484,6 +484,7 @@
           <span id="preview-counter" class="mono cell-muted" style="font-size: 11px;"></span>
         </div>
         <div style="display: flex; align-items: center; gap: 6px;">
+          <button id="preview-gview-btn" class="btn btn-sm" style="display: none;" title="Open in Google Docs/Slides Viewer">Google Viewer ↗</button>
           <button id="preview-prev-btn" class="btn btn-sm" title="Previous (Left Arrow)">← Prev</button>
           <button id="preview-next-btn" class="btn btn-sm" title="Next (Right Arrow)">Next →</button>
           <a id="preview-download-btn" class="btn btn-sm btn-primary" href="#" download>Download</a>
@@ -619,10 +620,11 @@
     function getPreviewKind(filename) {
       const ext = getExt(filename);
       if (["jpg", "jpeg", "png", "gif", "webp", "bmp", "svg", "ico"].includes(ext)) return "image";
-      if (["mp4", "webm", "mov"].includes(ext)) return "video";
-      if (["mp3", "wav", "ogg", "m4a"].includes(ext)) return "audio";
+      if (["mp4", "webm", "mov", "m4v"].includes(ext)) return "video";
+      if (["mp3", "wav", "ogg", "m4a", "flac"].includes(ext)) return "audio";
       if (ext === "pdf") return "pdf";
-      if (["txt", "md", "json", "log", "csv", "py", "js", "ts", "html", "css", "sh", "yml", "yaml", "xml", "ini", "conf"].includes(ext)) return "text";
+      if (["docx", "pptx", "xlsx", "csv", "tsv", "ipynb", "zip", "tar", "gz", "tgz", "md", "markdown"].includes(ext)) return "richdoc";
+      if (["txt", "json", "log", "py", "js", "ts", "html", "css", "sh", "yml", "yaml", "xml", "ini", "conf"].includes(ext)) return "text";
       return null;
     }
 
@@ -632,6 +634,7 @@
         if (endpoint === "list") return `/share/${encodeURIComponent(shareId)}/list${q}`;
         if (endpoint === "file") return `/share/${encodeURIComponent(shareId)}/file${q}`;
         if (endpoint === "download") return `/share/${encodeURIComponent(shareId)}/download${q}`;
+        if (endpoint === "preview-doc") return `/share/${encodeURIComponent(shareId)}/preview-doc${q}`;
       }
       return `${baseApiPrefix}/${endpoint}${q}`;
     }
@@ -886,7 +889,29 @@
       stage.innerHTML = `<span class="mono cell-muted">Loading preview...</span>`;
       document.getElementById("share-preview-backdrop").classList.add("open");
 
-      if (kind === "image") {
+      const ext = getExt(item.name);
+      const gviewBtn = document.getElementById("preview-gview-btn");
+      if (gviewBtn) {
+        const gviewEligible = !rec.pin_protected && ["docx", "doc", "pptx", "ppt", "xlsx", "xls", "pdf"].includes(ext);
+        gviewBtn.style.display = gviewEligible ? "inline-flex" : "none";
+        gviewBtn.textContent = "Google Viewer ↗";
+        gviewBtn.onclick = () => {
+          const absUrl = `${window.location.origin}${fileUrl}`;
+          const gUrl = `https://docs.google.com/gview?embedded=true&url=${encodeURIComponent(absUrl)}`;
+          stage.innerHTML = `<iframe src="${gUrl}" style="width:100%;height:76vh;border:none;border-radius:4px;background:#fff;"></iframe>`;
+        };
+      }
+
+      if (kind === "richdoc") {
+        try {
+          const res = await fetch(buildSubUrl("preview-doc", rel));
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const docData = await res.json();
+          renderShareRichDoc(docData, stage);
+        } catch (err) {
+          stage.innerHTML = `<span class="mono" style="color: #f85149;">Unable to preview document: ${escapeHtml(err.message)}</span>`;
+        }
+      } else if (kind === "image") {
         const img = document.createElement("img");
         img.src = fileUrl;
         img.alt = item.name;
@@ -985,6 +1010,80 @@
         }
       }
       prefetchNeighbors(idx);
+    }
+
+    function renderShareRichDoc(docData, container) {
+      const kind = docData?.kind || "";
+      if (kind === "pptx") {
+        const slides = docData.slides || [];
+        if (!slides.length) {
+          container.innerHTML = `<span class="mono cell-muted">No slide text found in presentation.</span>`;
+          return;
+        }
+        let sIdx = 0;
+        const draw = () => {
+          const s = slides[sIdx];
+          const bullets = (s.bullets || []).map(b => `<li style="margin-bottom:8px; line-height:1.5;">${escapeHtml(b)}</li>`).join("");
+          const notes = s.notes ? `<div class="mono cell-muted" style="margin-top:14px; padding:10px 12px; background:rgba(255,255,255,0.03); border-left:3px solid #58a6ff; border-radius:4px; font-size:11px;"><strong>Notes:</strong> ${escapeHtml(s.notes)}</div>` : "";
+          container.innerHTML = `
+            <div style="width:min(780px,94%); display:flex; flex-direction:column; gap:12px;">
+              <div style="display:flex; justify-content:space-between; align-items:center;">
+                <span class="mono cell-muted" style="font-size:12px;">Slide ${sIdx + 1} of ${slides.length}</span>
+                <div style="display:flex; gap:6px;">
+                  <button id="sh-slide-prev" class="btn btn-sm" ${sIdx <= 0 ? "disabled" : ""}>← Prev Slide</button>
+                  <button id="sh-slide-next" class="btn btn-sm" ${sIdx >= slides.length - 1 ? "disabled" : ""}>Next Slide →</button>
+                </div>
+              </div>
+              <div style="background:#161b22; border:1px solid #30363d; border-radius:8px; padding:26px 30px; min-height:300px;">
+                <h2 style="margin:0 0 16px; font-size:19px; color:#e6edf3; border-bottom:1px solid #21262d; padding-bottom:10px;">${escapeHtml(s.title || `Slide ${sIdx + 1}`)}</h2>
+                <ul style="margin:0; padding-left:20px; color:#c9d1d9; font-size:14px;">${bullets || '<li class="cell-muted">(No body text)</li>'}</ul>
+                ${notes}
+              </div>
+            </div>
+          `;
+          document.getElementById("sh-slide-prev")?.addEventListener("click", () => { if (sIdx > 0) { sIdx--; draw(); } });
+          document.getElementById("sh-slide-next")?.addEventListener("click", () => { if (sIdx < slides.length - 1) { sIdx++; draw(); } });
+        };
+        draw();
+        return;
+      }
+      if (kind === "docx") {
+        const blocks = (docData.blocks || []).map(b => {
+          if (b.type === "heading") return `<div style="font-size:${b.level === 1 ? "20px" : "16px"}; font-weight:700; color:#e6edf3; margin:14px 0 8px;">${escapeHtml(b.text)}</div>`;
+          if (b.type === "table") {
+            const rows = (b.rows || []).map((r, ri) => `<tr>${r.map(c => ri === 0 ? `<th style="border:1px solid #30363d;padding:6px 10px;background:#161b22;text-align:left;font-size:12px;">${escapeHtml(c)}</th>` : `<td style="border:1px solid #21262d;padding:6px 10px;font-size:12px;">${escapeHtml(c)}</td>`).join("")}</tr>`).join("");
+            return `<div style="overflow-x:auto;margin:12px 0;"><table style="border-collapse:collapse;width:100%;">${rows}</table></div>`;
+          }
+          return `<p style="margin:0 0 10px; line-height:1.6; color:#c9d1d9; font-size:13.5px;">${escapeHtml(b.text)}</p>`;
+        }).join("");
+        container.innerHTML = `<div style="width:min(780px,94%); background:#161b22; border:1px solid #30363d; border-radius:8px; padding:24px 28px; max-height:74vh; overflow-y:auto;"><div class="mono cell-muted" style="font-size:11px; margin-bottom:12px; border-bottom:1px solid #21262d; padding-bottom:8px;">Word Document · ${docData.word_count || 0} words</div>${blocks || '<span class="cell-muted mono">Empty document.</span>'}</div>`;
+        return;
+      }
+      if (kind === "xlsx") {
+        const sheets = docData.sheets || [];
+        if (!sheets.length) { container.innerHTML = `<span class="mono cell-muted">Empty spreadsheet.</span>`; return; }
+        let idx = 0;
+        const drawSheet = () => {
+          const sh = sheets[idx];
+          const tabs = sheets.map((s, i) => `<button class="btn btn-sm ${i === idx ? "btn-primary" : ""}" data-sh="${i}">${escapeHtml(s.name)}</button>`).join("");
+          const rows = (sh.rows || []).map((r, ri) => `<tr>${r.map(c => ri === 0 ? `<th style="border:1px solid #30363d;padding:6px 10px;background:#161b22;text-align:left;font-size:11px;">${escapeHtml(c)}</th>` : `<td style="border:1px solid #21262d;padding:5px 10px;font-size:12px;">${escapeHtml(c)}</td>`).join("")}</tr>`).join("");
+          container.innerHTML = `<div style="width:94%; display:flex; flex-direction:column; gap:10px;"><div style="display:flex; gap:6px; flex-wrap:wrap;">${tabs}</div><div style="overflow:auto; max-height:66vh; border:1px solid #30363d; border-radius:6px; background:#0d1117;"><table class="mono" style="border-collapse:collapse; width:100%;">${rows}</table></div></div>`;
+          container.querySelectorAll("[data-sh]").forEach(btn => btn.addEventListener("click", () => { idx = Number(btn.getAttribute("data-sh")); drawSheet(); }));
+        };
+        drawSheet();
+        return;
+      }
+      if (kind === "archive") {
+        const rows = (docData.entries || []).map(e => `<tr><td class="mono" style="padding:6px 10px; border-bottom:1px solid #21262d;">${e.is_dir ? "📁" : "📄"} ${escapeHtml(e.name)}</td><td class="mono cell-muted" style="padding:6px 10px; border-bottom:1px solid #21262d; text-align:right;">${e.is_dir ? "-" : formatBytes(e.size_bytes || 0)}</td></tr>`).join("");
+        container.innerHTML = `<div style="width:min(740px,94%); background:#161b22; border:1px solid #30363d; border-radius:8px; padding:16px 20px; max-height:72vh; overflow-y:auto;"><div class="mono cell-muted" style="font-size:11px; margin-bottom:10px;">Archive (${docData.total_entries || 0} items)</div><table style="width:100%; border-collapse:collapse; font-size:12px;">${rows}</table></div>`;
+        return;
+      }
+      if (kind === "ipynb") {
+        const cells = (docData.cells || []).map((c, i) => `<div style="margin-bottom:10px; border:1px solid #30363d; border-radius:6px; overflow:hidden; background:#0d1117;"><div class="mono cell-muted" style="font-size:10px; padding:4px 10px; background:#161b22; border-bottom:1px solid #21262d;">[${i + 1}] ${escapeHtml(c.cell_type)}</div><pre class="mono" style="margin:0; padding:10px 12px; font-size:12px; white-space:pre-wrap;">${escapeHtml(c.source)}</pre></div>`).join("");
+        container.innerHTML = `<div style="width:min(820px,94%); max-height:74vh; overflow-y:auto;">${cells}</div>`;
+        return;
+      }
+      container.innerHTML = `<pre class="mono" style="width:94%; max-height:74vh; overflow:auto; margin:0; padding:16px; background:#161b22; border:1px solid #30363d; border-radius:6px; font-size:12px; white-space:pre-wrap;">${escapeHtml(docData.text || "")}</pre>`;
     }
 
     function closePreview() {
