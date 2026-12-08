@@ -1,0 +1,421 @@
+"""
+PersonalServer Node API — Hardware & Live-Call Mixin
+====================================================
+Handles camera, microphone, speaker, and live-call hardware routes
+for ``NodeAPIHandler``.
+"""
+
+import json
+import socket
+import urllib.error
+import urllib.parse
+import urllib.request
+
+
+class HardwareMixin:
+    """OOP mixin providing hardware and live-call HTTP route handlers."""
+
+    def handle_hardware_get(self, path: str, query: dict) -> bool:
+        """Handles GET /hardware/*, /live-camera, and /hardware/live-call/* routes."""
+        app_mod = self._app()
+        get_system_info = app_mod.get_system_info
+        _cctv_stream_lock = app_mod._cctv_stream_lock
+        if path in ("/hardware", "/api/hardware"):
+            if not self.check_auth():
+                self.send_json(401, {"error": "Unauthorized"})
+                return True
+            try:
+                from agent.hardware.manager import HardwareCapabilityManager
+                mgr = HardwareCapabilityManager.get_instance()
+                self.send_json(200, {"hardware": mgr.get_full_status()})
+                return True
+            except Exception as e:
+                self.send_json(500, {"error": f"Failed to retrieve hardware status: {e}"})
+                return True
+
+        # 3b2. Authenticated, bounded microphone recording retrieval: GET /hardware/microphone/recording
+        if path in ("/hardware/microphone/recording", "/api/hardware/microphone/recording"):
+            if not self.check_auth(require_explicit=True):
+                self.send_json(401, {"error": "Unauthorized: Explicit authentication required to download audio"})
+                return True
+            session_id = (query.get("session_id", [""])[0] or "").strip()
+            if session_id and not re.match(r"^[A-Za-z0-9_-]{4,64}$", session_id):
+                self.send_json(400, {"error": "Invalid 'session_id' parameter"})
+                return True
+            try:
+                from agent.hardware.manager import HardwareCapabilityManager
+                from agent.device_runtime.android.models import MIC_MAX_FILE_BYTES
+                mgr = HardwareCapabilityManager.get_instance()
+                wav_path, meta = mgr.microphone.get_recording_file(session_id or None)
+                if not wav_path or not wav_path.exists():
+                    self.send_json(404, {"error": "Completed recording not found or expired"})
+                    return True
+                raw_bytes = wav_path.read_bytes()
+                if len(raw_bytes) > MIC_MAX_FILE_BYTES:
+                    self.send_json(413, {"error": "Recording exceeds maximum transfer size bound"})
+                    return True
+                download_flag = query.get("download", ["0"])[0] == "1"
+                disp = "attachment" if download_flag else "inline"
+                fname = (meta or {}).get("file_name") or wav_path.name
+                self.send_response(200)
+                self.send_header("Content-Type", "audio/wav")
+                self.send_header("Content-Length", str(len(raw_bytes)))
+                self.send_header("Content-Disposition", f'{disp}; filename="{fname}"')
+                if meta and meta.get("sha256"):
+                    self.send_header("X-Recording-Sha256", str(meta["sha256"]))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.end_headers()
+                try:
+                    self.wfile.write(raw_bytes)
+                except Exception:
+                    pass
+                return True
+            except Exception as e:
+                self.send_json(500, {"error": f"Failed to retrieve recording: {e}"})
+                return True
+
+        # 3b2b. Live Call / Camera Status & Thermals: GET /camera/status, /cctv/status, /hardware/live-call/status
+        if path in (
+            "/camera/status",
+            "/cctv/status",
+            "/hardware/live-call/status",
+            "/api/camera/status",
+            "/api/cctv/status"
+        ):
+            if not self.check_auth():
+                self.send_json(401, {"error": "Unauthorized"})
+                return True
+            try:
+                from agent.hardware.manager import HardwareCapabilityManager
+                mgr = HardwareCapabilityManager.get_instance()
+                st = mgr.live_call.get_status()
+                self.send_json(200, st)
+                return True
+            except Exception as e:
+                self.send_json(500, {"error": f"Failed to get camera status: {e}"})
+                return True
+
+        # 3b3. On-Demand Live Call Video Stream (Continuous MJPEG) (E07): GET /hardware/live-call/stream, /camera/stream, /cctv/stream
+        if path in (
+            "/hardware/live-call/stream",
+            "/api/hardware/live-call/stream",
+            "/hardware/camera/stream",
+            "/api/hardware/camera/stream",
+            "/camera/stream",
+            "/cctv/stream",
+            "/api/camera/stream",
+            "/api/cctv/stream"
+        ):
+            if not self.check_auth():
+                self.send_json(401, {"error": "Unauthorized"})
+                return True
+            nonlocal_unused = None
+            with _cctv_stream_lock:
+                _active_stream_viewers += 1
+
+            try:
+                from agent.hardware.manager import HardwareCapabilityManager
+                mgr = HardwareCapabilityManager.get_instance()
+                cur_sess = mgr.live_call.current_session
+                frame, ts = mgr.live_call.get_latest_frame_with_timestamp()
+                stale = (ts > 0 and (time.time() - ts > 4.0))
+                if not cur_sess or cur_sess.state.value != "ACTIVE" or stale or not mgr.live_call.is_active():
+                    if stale or (cur_sess and not mgr.live_call.is_active()):
+                        mgr.live_call.stop_session("Auto-recovering stale camera session")
+                        time.sleep(0.2)
+                    preset_q = query.get("quality", ["480p"])[0] or "480p"
+                    cam_id = query.get("camera_id", ["0"])[0] or "0"
+                    target_fps = int(query.get("fps", [30])[0] or 30)
+                    enable_aud = query.get("audio", ["false"])[0].lower() in ("1", "true", "yes")
+                    ok, res = mgr.live_call.start_session(
+                        parameters={"quality": preset_q, "camera_id": cam_id, "fps": target_fps, "audio_enabled": enable_aud, "jpeg_quality": 60},
+                        timeout_sec=300.0
+                    )
+                    if not ok and res.get("error") != "SESSION_ALREADY_ACTIVE":
+                        self.send_json(503, {"error": "No active camera session and auto-start failed", "details": res})
+                        return True
+                    mgr.live_call.wait_for_next_frame(timeout=2.0)
+                    cur_sess = mgr.live_call.current_session
+                self.send_response(200)
+                self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
+                self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, pre-check=0, post-check=0, max-age=0")
+                self.send_header("Pragma", "no-cache")
+                self.send_header("Connection", "close")
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.end_headers()
+
+                last_ts = 0.0
+                stream_active = True
+                while stream_active:
+                    cur_sess = mgr.live_call.current_session
+                    if not cur_sess or cur_sess.state.value != "ACTIVE":
+                        break
+                    frame, ts = mgr.live_call.get_latest_frame_with_timestamp()
+                    if frame and ts > last_ts:
+                        last_ts = ts
+                        mgr.live_call.mark_frame_consumed()
+                        part_header = f"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: {len(frame)}\r\n\r\n".encode("utf-8")
+                        try:
+                            self.wfile.write(part_header + frame + b"\r\n")
+                            self.wfile.flush()
+                        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, socket.timeout):
+                            stream_active = False
+                            break
+                    mgr.live_call.wait_for_next_frame(timeout=0.015)
+                return True
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, socket.timeout):
+                self.close_connection = True
+                return True
+            except Exception as e:
+                self.send_json(500, {"error": f"Failed streaming live call: {e}"})
+                return True
+            finally:
+                with _cctv_stream_lock:
+                    _active_stream_viewers = max(0, _active_stream_viewers - 1)
+                    remaining = _active_stream_viewers
+                if remaining == 0:
+                    try:
+                        from agent.hardware.manager import HardwareCapabilityManager
+                        HardwareCapabilityManager.get_instance().live_call.stop_session("All CCTV viewers disconnected")
+                    except Exception:
+                        pass
+
+        # 3b4. On-Demand Live Call Video Frame (E07): GET /hardware/live-call/frame, /camera/frame, /cctv/frame
+        if path in (
+            "/hardware/live-call/frame",
+            "/api/hardware/live-call/frame",
+            "/hardware/camera/frame",
+            "/api/hardware/camera/frame",
+            "/camera/frame",
+            "/cctv/frame",
+            "/api/camera/frame",
+            "/api/cctv/frame"
+        ):
+            if not self.check_auth():
+                self.send_json(401, {"error": "Unauthorized"})
+                return True
+            try:
+                from agent.hardware.manager import HardwareCapabilityManager
+                mgr = HardwareCapabilityManager.get_instance()
+                cur_sess = mgr.live_call.current_session
+                was_active = bool(cur_sess and cur_sess.state.value == "ACTIVE" and mgr.live_call.is_active())
+                if not was_active:
+                    preset_q = query.get("quality", ["480p"])[0] or "480p"
+                    cam_id = query.get("camera_id", ["0"])[0] or "0"
+                    ok, res = mgr.live_call.start_session(
+                        parameters={"quality": preset_q, "camera_id": cam_id, "audio_enabled": False, "jpeg_quality": 50},
+                        timeout_sec=30.0
+                    )
+                    if not ok and res.get("error") != "SESSION_ALREADY_ACTIVE":
+                        self.send_json(503, {"error": "No active camera session and auto-start failed", "details": res})
+                        return True
+                    mgr.live_call.wait_for_next_frame(timeout=1.5)
+
+                frame, ts = mgr.live_call.get_latest_frame_with_timestamp()
+                mgr.live_call.mark_frame_consumed()
+                if not frame:
+                    self.send_json(503, {"error": "No video frame available yet"})
+                    return True
+
+                # If this was a one-off snapshot and no streaming viewer is connected, release camera
+                with _cctv_stream_lock:
+                    has_viewers = _active_stream_viewers > 0
+                if not was_active and not has_viewers:
+                    mgr.live_call.stop_session("Snapshot complete - releasing camera")
+
+                self.send_response(200)
+                self.send_header("Content-Type", "image/jpeg")
+                self.send_header("Content-Length", str(len(frame)))
+                self.send_header("X-Frame-Timestamp", str(ts))
+                self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.end_headers()
+                try:
+                    self.wfile.write(frame)
+                except Exception:
+                    pass
+                return True
+            except Exception as e:
+                self.send_json(500, {"error": f"Failed retrieving live call frame: {e}"})
+                return True
+
+        # 3b5. On-Demand Live Call Phone Microphone Audio Chunk (E07): GET /hardware/live-call/audio
+        if path in ("/hardware/live-call/audio", "/api/hardware/live-call/audio"):
+            if not self.check_auth():
+                self.send_json(401, {"error": "Unauthorized"})
+                return True
+            try:
+                import base64
+                from agent.hardware.manager import HardwareCapabilityManager
+                mgr = HardwareCapabilityManager.get_instance()
+                sess = mgr.live_call.current_session
+                if not sess or sess.state.value != "ACTIVE":
+                    self.send_json(200, {"active": False, "pcm_base64": "", "sample_rate": 16000, "channels": 1, "bytes": 0})
+                    return True
+                chunk, sr, ch = mgr.live_call.get_audio_chunk(max_bytes=16000)
+                b64_data = base64.b64encode(chunk).decode("ascii") if chunk else ""
+                self.send_json(200, {
+                    "active": True,
+                    "pcm_base64": b64_data,
+                    "sample_rate": sr,
+                    "channels": ch,
+                    "bytes": len(chunk)
+                })
+                return True
+            except Exception as e:
+                self.send_json(500, {"error": f"Failed retrieving live call audio: {e}"})
+                return True
+
+        # 3c. Continuous Live Camera Streaming: GET /live-camera or /api/live-camera
+        if path in ("/live-camera", "/api/live-camera"):
+            if not self.check_auth():
+                self.send_json(401, {"error": "Unauthorized"})
+                return True
+            try:
+                from agent.hardware.manager import HardwareCapabilityManager
+                mgr = HardwareCapabilityManager.get_instance()
+                self.send_json(200, {"live_camera": mgr.camera.get_live_camera_status()})
+                return True
+            except Exception as e:
+                self.send_json(500, {"error": f"Failed to query live camera status: {e}"})
+                return True
+
+        # 3a. Dedicated Public Share Namespace: GET /share/<path_or_share_id>...
+        return False
+
+    def handle_hardware_post(self, path: str, query: dict) -> bool:
+        """Handles POST /hardware/*, /live-camera, and /camera/* routes."""
+        if path in ("/hardware", "/api/hardware"):
+            if not self.check_auth():
+                self.send_json(401, {"error": "Unauthorized"})
+                return True
+
+            body = self.read_json_body()
+            if not body or not isinstance(body, dict):
+                self.send_json(400, {"error": "Invalid request body: Expected JSON object"})
+                return True
+
+            operation = body.get("operation")
+            if not operation:
+                self.send_json(400, {"error": "Missing required field 'operation'"})
+                return True
+
+            op_upper = str(operation).upper().strip()
+            if op_upper in ("START_RECORDING", "STOP_RECORDING", "RECORDING_STATUS", "RECORDING_DISCOVER"):
+                if not self.check_auth(require_explicit=True):
+                    self.send_json(401, {"error": "Unauthorized: Explicit authentication required for microphone capture"})
+                    return True
+
+            params = body.get("params", body)
+            if isinstance(params, dict) and "operation" in params and params is body:
+                params = {k: v for k, v in params.items() if k != "operation"}
+
+            try:
+                from agent.hardware.manager import HardwareCapabilityManager
+                mgr = HardwareCapabilityManager.get_instance()
+                res = mgr.execute_operation(operation, parameters=params)
+                result_obj = res.get("result") or {}
+                err_code = str(result_obj.get("error_code") or result_obj.get("error") or res.get("error") or "").upper()
+                if res.get("success"):
+                    status_code = 200
+                elif err_code == "SESSION_ALREADY_ACTIVE":
+                    status_code = 200
+                    res["success"] = True
+                    res["already_active"] = True
+                    res["status"] = "ACTIVE"
+                elif err_code == "THERMAL_COOLDOWN_ACTIVE":
+                    status_code = 429
+                elif err_code in ("PERMISSION_DENIED", "UNAUTHORIZED"):
+                    status_code = 403
+                else:
+                    status_code = 400
+                self.send_json(status_code, res)
+                return True
+            except Exception as e:
+                self.send_json(500, {"error": f"Failed to execute hardware operation: {e}"})
+                return True
+
+        # 0a3. On-Demand Live Call Speaker Audio (Browser -> Phone Speaker) (E07): POST /hardware/live-call/speak
+        if path in ("/hardware/live-call/speak", "/api/hardware/live-call/speak"):
+            if not self.check_auth():
+                self.send_json(401, {"error": "Unauthorized"})
+                return True
+            body = self.read_json_body()
+            pcm_b64 = (body or {}).get("pcm_base64") or (body or {}).get("audio_base64") or ""
+            sr = int((body or {}).get("sample_rate", 16000))
+            ch = int((body or {}).get("channels", 1))
+            try:
+                import base64
+                from agent.hardware.manager import HardwareCapabilityManager
+                mgr = HardwareCapabilityManager.get_instance()
+                raw_pcm = base64.b64decode(pcm_b64) if pcm_b64 else b""
+                ok = mgr.live_call.send_speaker_audio(raw_pcm, sample_rate=sr, channels=ch)
+                self.send_json(200, {"success": ok})
+                return True
+            except Exception as e:
+                self.send_json(500, {"error": f"Failed writing to speaker: {e}"})
+                return True
+
+        # 0a3b. Live Call Speaker Volume Control: POST /hardware/live-call/volume or /camera/volume
+        if path in ("/hardware/live-call/volume", "/api/hardware/live-call/volume", "/camera/volume", "/api/camera/volume"):
+            if not self.check_auth():
+                self.send_json(401, {"error": "Unauthorized"})
+                return True
+            body = self.read_json_body() or {}
+            vol = float(body.get("volume", body.get("speaker_volume", query.get("volume", [1.0])[0])))
+            try:
+                from agent.hardware.manager import HardwareCapabilityManager
+                mgr = HardwareCapabilityManager.get_instance()
+                res = mgr.live_call.set_speaker_volume(vol)
+                self.send_json(200, res)
+                return True
+            except Exception as e:
+                self.send_json(500, {"error": f"Failed setting speaker volume: {e}"})
+                return True
+
+        # 0a3c. Live Call Session Update: POST /hardware/live-call/update or /camera/update
+        if path in ("/hardware/live-call/update", "/api/hardware/live-call/update", "/camera/update", "/api/camera/update"):
+            if not self.check_auth():
+                self.send_json(401, {"error": "Unauthorized"})
+                return True
+            body = self.read_json_body() or {}
+            try:
+                from agent.hardware.manager import HardwareCapabilityManager
+                mgr = HardwareCapabilityManager.get_instance()
+                res = mgr.live_call.update_session(parameters=body)
+                self.send_json(200, res)
+                return True
+            except Exception as e:
+                self.send_json(500, {"error": f"Failed updating live call session: {e}"})
+                return True
+
+        # 0a2. Continuous Live Camera Streaming: POST /live-camera or /api/live-camera
+        if path in ("/live-camera", "/api/live-camera"):
+            if not self.check_auth():
+                self.send_json(401, {"error": "Unauthorized"})
+                return True
+
+            body = self.read_json_body()
+            if not body or not isinstance(body, dict):
+                self.send_json(400, {"error": "Invalid request body: Expected JSON object"})
+                return True
+
+            op = body.get("operation") or body.get("action") or "START_LIVE_CAMERA"
+            params = body.get("parameters") or body.get("params") or body
+            if isinstance(params, dict) and params is body:
+                params = {k: v for k, v in params.items() if k not in ("operation", "action", "parameters", "params")}
+
+            try:
+                from agent.hardware.manager import HardwareCapabilityManager
+                mgr = HardwareCapabilityManager.get_instance()
+                res = mgr.execute_operation(op, parameters=params)
+                status_code = 200 if res.get("success") else 400
+                self.send_json(status_code, res)
+                return True
+            except Exception as e:
+                self.send_json(500, {"error": f"Failed to execute live camera operation: {e}"})
+                return True
+
+        # 0b. Storage Subsystem: POST /storage/share (Create/Toggle Share)
+        return False

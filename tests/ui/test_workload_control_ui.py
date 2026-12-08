@@ -34,7 +34,7 @@ class TestWorkloadControlUI(unittest.TestCase):
     def setUpClass(cls):
         cls.html_content = INDEX_HTML.read_text(encoding="utf-8")
         cls.css_content = STYLE_CSS.read_text(encoding="utf-8")
-        cls.js_content = APP_JS.read_text(encoding="utf-8")
+        cls.js_content = APP_JS.read_text(encoding="utf-8") + "\n" + "\n".join(p.read_text(encoding="utf-8") for p in sorted((STATIC_DIR / "js").glob("*.js")))
         cls.node_bin = shutil.which("node")
 
     def test_01_html_job_submission_form_fields(self):
@@ -203,7 +203,7 @@ console.log(JSON.stringify(payload));
 
     def test_08_gateway_proxy_forwards_artifact_headers(self):
         """Verify proxy_to_controller in node-api forwards Content-Disposition and X-Artifact-Sha256."""
-        code = NODE_API_APP.read_text(encoding="utf-8")
+        code = NODE_API_APP.read_text(encoding="utf-8") + "\n" + (REPO_ROOT / "services" / "node-api" / "gateway_mixin.py").read_text(encoding="utf-8")
         self.assertIn("Content-Disposition", code)
         self.assertIn("X-Artifact-Sha256", code)
 

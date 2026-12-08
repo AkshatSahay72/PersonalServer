@@ -1,0 +1,1305 @@
+// PersonalServer UI Module: Storage Explorer & 90MB Chunked Uploader
+// 4. Storage View (Windows File Explorer Subsystem)
+let cachedStorageItems = [];
+let storageFilterQuery = "";
+let pathHistory = [""];
+let historyIndex = 0;
+let isNavigatingHistory = false;
+let selectedItemName = null;
+
+async function loadStorageNodes() {
+  try {
+    const data = await apiFetch("/storage/nodes").catch(() => null);
+    if (data && data.nodes && data.nodes.length > 0) {
+      cachedStorageNodes = data.nodes;
+    } else {
+      cachedStorageNodes = [{
+        node_id: "server-5387a86bf36116b1",
+        name: "vivo-y31",
+        status: "ONLINE",
+        is_local: true
+      }];
+    }
+  } catch {
+    cachedStorageNodes = [{
+      node_id: "server-5387a86bf36116b1",
+      name: "vivo-y31",
+      status: "ONLINE",
+      is_local: true
+    }];
+  }
+
+  // Populate address bar location dropdown & left pane location list
+  const nodeSelect = document.getElementById("storage-node-select");
+  if (nodeSelect) {
+    nodeSelect.innerHTML = `<option value="auto">Storage: Auto (Cluster)</option>` +
+      cachedStorageNodes.map(n => {
+        const canonicalId = n.node_id || n.name;
+        const noStorage = (n.storage_supported === false);
+        const tag = noStorage ? ' [Compute Only]' : ` [${n.status}]`;
+        return `<option value="${canonicalId}" ${noStorage ? 'disabled' : ''}>Node: ${n.name || n.node_id}${n.is_local ? ' (Local)' : ''}${tag}</option>`;
+      }).join("");
+
+    if (selectedStorageNode) {
+      const match = cachedStorageNodes.find(n => n.node_id === selectedStorageNode || n.name === selectedStorageNode);
+      if (match) {
+        nodeSelect.value = match.is_local ? "auto" : (match.node_id || match.name);
+      } else {
+        nodeSelect.value = selectedStorageNode;
+      }
+    } else {
+      nodeSelect.value = "auto";
+    }
+  }
+
+  const nodeList = document.getElementById("explorer-node-list");
+  if (nodeList) {
+    nodeList.innerHTML = cachedStorageNodes.map(n => {
+      const isOnline = (n.status || "").toUpperCase() === "ONLINE";
+      const canonicalId = n.node_id || n.name;
+      const isSelected = n.name === selectedStorageNode || n.node_id === selectedStorageNode;
+      const isAutoSelected = !selectedStorageNode && n.is_local;
+      const activeClass = (isSelected || isAutoSelected) ? "active" : "";
+      const noStorage = (n.storage_supported === false);
+      const storageBadge = noStorage ? `<span class="badge" style="font-size: 10px; margin-left: 4px; opacity: 0.7;">No Storage</span>` : '';
+      return `
+        <a href="javascript:void(0)" class="explorer-node-item ${activeClass} ${noStorage ? 'disabled-node' : ''}" onclick="switchStorageNode('${canonicalId}')">
+          <span class="${isOnline ? 'text-online' : 'text-offline'}" style="font-size: 9px;">●</span>
+          <span>${n.name || n.node_id}${n.is_local ? ' (Local)' : ''}</span>
+          ${storageBadge}
+        </a>
+      `;
+    }).join("");
+  }
+}
+
+window.switchStorageNode = function(nodeNameOrId) {
+  selectedStorageNode = (nodeNameOrId === "auto") ? null : nodeNameOrId;
+  currentPath = "";
+  pathHistory = [""];
+  historyIndex = 0;
+  loadStorageNodes().then(() => loadStorage("", selectedStorageNode, true));
+};
+
+// Location select dropdown in Address Bar
+document.getElementById("storage-node-select")?.addEventListener("change", (e) => {
+  const val = e.target.value;
+  switchStorageNode(val);
+});
+
+// Navigation Toolbar Buttons: Back, Forward, Up, Refresh
+document.getElementById("storage-back-btn")?.addEventListener("click", () => {
+  if (historyIndex > 0) {
+    isNavigatingHistory = true;
+    historyIndex--;
+    loadStorage(pathHistory[historyIndex], selectedStorageNode, false);
+    isNavigatingHistory = false;
+  }
+});
+
+document.getElementById("storage-forward-btn")?.addEventListener("click", () => {
+  if (historyIndex < pathHistory.length - 1) {
+    isNavigatingHistory = true;
+    historyIndex++;
+    loadStorage(pathHistory[historyIndex], selectedStorageNode, false);
+    isNavigatingHistory = false;
+  }
+});
+
+document.getElementById("storage-up-btn")?.addEventListener("click", () => {
+  if (!currentPath) return;
+  const parts = currentPath.split("/").filter(Boolean);
+  parts.pop();
+  const parentPath = parts.join("/");
+  loadStorage(parentPath, selectedStorageNode, true);
+});
+
+document.getElementById("storage-refresh-btn")?.addEventListener("click", () => {
+  loadStorage(currentPath, selectedStorageNode, false);
+});
+
+// Search input listener
+document.getElementById("storage-filter-input")?.addEventListener("input", (e) => {
+  storageFilterQuery = (e.target.value || "").trim().toLowerCase();
+  renderStorageTable();
+});
+
+// Quick access shortcut navigation
+window.navigateToShortcut = function(navPath) {
+  loadStorage(navPath, selectedStorageNode, true);
+};
+
+function updateNavButtonsAndShortcuts() {
+  const backBtn = document.getElementById("storage-back-btn");
+  const fwdBtn = document.getElementById("storage-forward-btn");
+  const upBtn = document.getElementById("storage-up-btn");
+
+  if (backBtn) backBtn.disabled = (historyIndex <= 0);
+  if (fwdBtn) fwdBtn.disabled = (historyIndex >= pathHistory.length - 1);
+  if (upBtn) upBtn.disabled = !currentPath;
+
+  // Highlight active shortcut
+  document.querySelectorAll(".explorer-shortcut").forEach(el => {
+    const navPath = el.getAttribute("data-nav-path");
+    if (navPath === currentPath) {
+      el.classList.add("active");
+    } else {
+      el.classList.remove("active");
+    }
+  });
+}
+
+async function loadStorage(path = "", node = selectedStorageNode, pushHistory = true) {
+  updateLastRefreshed();
+  currentPath = path;
+
+  // Manage History Stack
+  if (pushHistory && !isNavigatingHistory) {
+    if (pathHistory[historyIndex] !== path) {
+      pathHistory = pathHistory.slice(0, historyIndex + 1);
+      pathHistory.push(path);
+      historyIndex = pathHistory.length - 1;
+    }
+  }
+
+  updateNavButtonsAndShortcuts();
+  renderBreadcrumbs(path);
+
+  let nodeObj = cachedStorageNodes.find(n => n.name === node || n.node_id === node);
+  if (!nodeObj && cachedStorageNodes.length > 0) {
+    nodeObj = cachedStorageNodes.find(n => n.is_local) || cachedStorageNodes[0];
+    selectedStorageNode = nodeObj ? (nodeObj.name || nodeObj.node_id) : "vivo-y31";
+    node = selectedStorageNode;
+  }
+  const isLocal = !nodeObj || nodeObj.is_local;
+  const isOnline = (nodeObj?.status || "").toUpperCase() === "ONLINE";
+  const isStorageSupported = (nodeObj?.storage_supported !== false);
+
+  const actionsContainer = document.getElementById("storage-actions-container");
+  const tbody = document.getElementById("storage-tbody");
+
+  if (!isStorageSupported) {
+    if (actionsContainer) {
+      actionsContainer.innerHTML = `<span class="storage-badge-ro">Storage Not Supported (Compute Node)</span>`;
+    }
+    if (tbody) {
+      tbody.innerHTML = `<tr><td colspan="5" class="cell-muted" style="text-align: center; padding: 24px;">Storage browsing is not supported on this node (Compute / Build only).</td></tr>`;
+    }
+    return;
+  }
+  if (actionsContainer) {
+    if (isOnline) {
+      const currentFolderName = path ? (path.split("/").pop() || "Folder") : "";
+      actionsContainer.innerHTML = `
+        <input type="file" id="file-upload-input" style="display:none" multiple>
+        <input type="file" id="folder-upload-input" style="display:none" webkitdirectory directory multiple>
+        <button id="upload-file-btn" class="btn btn-sm btn-primary">Upload</button>
+        <button id="upload-folder-btn" class="btn btn-sm">Upload Folder</button>
+        ${path ? `<button id="download-current-zip-btn" class="btn btn-sm" onclick="downloadFolderZip(event, '${escapeHtml(path)}', '${escapeHtml(node)}', '${escapeHtml(currentFolderName)}')" title="Download current folder as ZIP">Download ZIP</button>` : ''}
+        <button id="create-folder-btn" class="btn btn-sm">New Folder</button>
+      `;
+      document.getElementById("upload-file-btn")?.addEventListener("click", () => {
+        document.getElementById("file-upload-input")?.click();
+      });
+      document.getElementById("upload-folder-btn")?.addEventListener("click", () => {
+        const folderInput = document.getElementById("folder-upload-input");
+        if (folderInput) {
+          if (!("webkitdirectory" in folderInput)) {
+            showCustomAlert({
+              title: "Browser Compatibility",
+              message: "Your browser does not support native folder selection. You can select multiple files or drag and drop a folder into the explorer.",
+              isError: false
+            });
+          }
+          folderInput.click();
+        }
+      });
+      document.getElementById("file-upload-input")?.addEventListener("change", (e) => {
+        if (e.target.files && e.target.files.length > 0) {
+          uploadFiles(e.target.files);
+          e.target.value = "";
+        }
+      });
+      document.getElementById("folder-upload-input")?.addEventListener("change", (e) => {
+        if (e.target.files && e.target.files.length > 0) {
+          handleFolderUpload(e.target.files);
+          e.target.value = "";
+        }
+      });
+      document.getElementById("create-folder-btn")?.addEventListener("click", handleCreateFolder);
+    } else {
+      actionsContainer.innerHTML = `
+        <span class="storage-badge-ro">Node Offline (Read Only)</span>
+      `;
+    }
+  }
+
+  if (tbody) {
+    tbody.innerHTML = `<tr><td colspan="5" class="cell-muted" style="text-align: center; padding: 24px;">Loading storage items...</td></tr>`;
+  }
+
+  try {
+    const listUrl = isLocal 
+      ? `/storage/list?path=${encodeURIComponent(path)}` 
+      : `/storage/list?node=${encodeURIComponent(node)}&path=${encodeURIComponent(path)}`;
+
+    const data = await apiFetch(listUrl);
+    cachedStorageItems = data.items || [];
+    renderStorageTable();
+
+    // Fetch usage statistics for footer status bar
+    const usageUrl = isLocal ? `/storage/usage` : `/storage/usage?node=${encodeURIComponent(node)}`;
+    const usage = await apiFetch(usageUrl).catch(() => null);
+    
+    const leftStats = document.getElementById("storage-footer-stats-left");
+    const rightStats = document.getElementById("storage-footer-stats-right");
+    const oldFooter = document.getElementById("storage-footer-stats");
+
+    const filesCount = cachedStorageItems.filter(i => !i.is_dir).length;
+    const foldersCount = cachedStorageItems.filter(i => i.is_dir).length;
+
+    if (leftStats) {
+      leftStats.textContent = `${filesCount} file${filesCount === 1 ? '' : 's'} · ${foldersCount} folder${foldersCount === 1 ? '' : 's'}`;
+    }
+
+    if (usage && usage.disk) {
+      const availStr = usage.disk.available || "Available";
+      if (rightStats) {
+        rightStats.textContent = `${availStr} available`;
+      }
+      if (oldFooter) {
+        oldFooter.textContent = `${availStr} free · ${usage.disk.used_percent || '-'} · ${usage.files_count || 0} files · ${usage.folders_count || 0} folders`;
+      }
+    }
+
+  } catch (err) {
+    tbody.innerHTML = `
+      <tr>
+        <td colspan="5" class="text-offline" style="text-align: center; padding: 20px;">
+          Unable to load storage: ${err.message}
+          <button class="btn btn-sm" style="margin-left: 10px;" onclick="loadStorage('${path}', '${node}', false)">Retry</button>
+        </td>
+      </tr>
+    `;
+  }
+}
+
+function renderStorageTable() {
+  const tbody = document.getElementById("storage-tbody");
+  if (!tbody) return;
+
+  let items = cachedStorageItems;
+  if (storageFilterQuery) {
+    items = items.filter(i => (i.name || "").toLowerCase().includes(storageFilterQuery));
+  }
+
+  const leftStats = document.getElementById("storage-footer-stats-left");
+  if (leftStats) {
+    const filesCount = items.filter(i => !i.is_dir).length;
+    const foldersCount = items.filter(i => i.is_dir).length;
+    leftStats.textContent = `${filesCount} file${filesCount === 1 ? '' : 's'} · ${foldersCount} folder${foldersCount === 1 ? '' : 's'}`;
+  }
+
+  let nodeObj = cachedStorageNodes.find(n => n.name === selectedStorageNode || n.node_id === selectedStorageNode);
+  const isLocal = !nodeObj || nodeObj.is_local;
+  const isOnline = (nodeObj?.status || "").toUpperCase() === "ONLINE";
+  const node = selectedStorageNode;
+
+  if (items.length === 0) {
+    if (storageFilterQuery) {
+      tbody.innerHTML = `<tr><td colspan="5" class="cell-muted" style="text-align: center; padding: 32px;">No items match "${escapeHtml(storageFilterQuery)}".</td></tr>`;
+    } else {
+      tbody.innerHTML = `
+        <tr>
+          <td colspan="5" style="padding: 0;">
+            <div class="storage-empty-state">
+              <span class="storage-empty-icon">📁</span>
+              <span class="storage-empty-title">This folder is empty.</span>
+              <div class="storage-empty-actions">
+                ${isOnline ? `<button class="btn btn-sm btn-primary" onclick="document.getElementById('file-upload-input')?.click()">Upload File</button>` : ''}
+                ${isOnline ? `<button class="btn btn-sm" onclick="handleCreateFolder()">New Folder</button>` : ''}
+              </div>
+            </div>
+          </td>
+        </tr>
+      `;
+    }
+    return;
+  }
+
+  // Sort folders first, then alphabetical
+  items.sort((a, b) => {
+    if (a.is_dir && !b.is_dir) return -1;
+    if (!a.is_dir && b.is_dir) return 1;
+    return a.name.localeCompare(b.name);
+  });
+
+  tbody.innerHTML = items.map(item => {
+    const itemRelPath = currentPath ? `${currentPath}/${item.name}` : item.name;
+    const isDir = item.is_dir;
+    const typeCategory = getFileTypeCategory(item.name, isDir);
+    const icon = getFileIcon(item.name, isDir);
+    const modStr = item.modified ? formatDateIST(item.modified) : "-";
+    const sizeStr = isDir ? "—" : formatBytes(item.size_bytes);
+
+    const downloadUrl = isLocal
+      ? `/storage/download?path=${encodeURIComponent(itemRelPath)}`
+      : `/storage/download?node=${encodeURIComponent(node)}&path=${encodeURIComponent(itemRelPath)}`;
+
+    const escapedPath = itemRelPath.replace(/'/g, "\\'");
+    const escapedName = item.name.replace(/'/g, "\\'");
+    const safeJsPath = encodeURIComponent(itemRelPath).replace(/'/g, "%27");
+    const safeJsName = encodeURIComponent(item.name).replace(/'/g, "%27");
+    const isSelected = selectedItemName === item.name ? "selected" : "";
+
+    return `
+      <tr class="explorer-row ${isSelected}" onclick="selectStorageRow(event, decodeURIComponent('${safeJsName}'))" ondblclick="${isDir ? `loadStorage(decodeURIComponent('${safeJsPath}'), '${node}', true)` : `openPreviewModal(decodeURIComponent('${safeJsPath}'))`}">
+        <td>
+          <div class="file-name-cell">
+            <span class="file-icon">${icon}</span>
+            ${isDir 
+              ? `<a href="javascript:void(0)" class="mono" style="font-weight: 500;" onclick="event.stopPropagation(); loadStorage(decodeURIComponent('${safeJsPath}'), '${node}', true)">${escapeHtml(item.name)}</a>`
+              : `<span class="mono">${escapeHtml(item.name)}</span>`
+            }
+          </div>
+        </td>
+        <td class="cell-muted">${typeCategory}</td>
+        <td class="mono cell-muted">${sizeStr}</td>
+        <td class="mono cell-muted">${modStr}</td>
+        <td style="text-align: right;">
+          <div class="explorer-row-actions">
+            ${!isDir ? `<button class="btn btn-sm btn-primary storage-btn-preview" data-action="preview" data-path="${encodeURIComponent(itemRelPath)}" onclick="event.stopPropagation(); openPreviewModal(decodeURIComponent('${safeJsPath}'))" title="Preview file">Preview</button>` : ''}
+            ${!isDir ? `<a href="${downloadUrl}" class="btn btn-sm storage-btn-download" download title="Download file" onclick="event.stopPropagation()">Download</a>` : ''}
+            ${isDir ? `<button class="btn btn-sm storage-btn-zip" onclick="downloadFolderZip(event, decodeURIComponent('${safeJsPath}'), '${node}', decodeURIComponent('${safeJsName}'))" title="Download folder as ZIP">ZIP</button>` : ''}
+            <button class="btn btn-sm storage-btn-share" data-action="share" data-is-dir="${isDir}" data-path="${encodeURIComponent(itemRelPath)}" onclick="event.stopPropagation(); openShareModal(decodeURIComponent('${safeJsPath}'), ${isDir})" title="${isDir ? 'Share folder' : 'Share link'}">Share</button>
+            ${isOnline ? `<button class="btn btn-sm" onclick="event.stopPropagation(); renameItem(decodeURIComponent('${safeJsPath}'))" title="Rename">Rename</button>` : ''}
+            ${isOnline ? `<button class="btn btn-sm btn-danger" onclick="event.stopPropagation(); deleteItem(decodeURIComponent('${safeJsPath}'), ${isDir})" title="Delete">Delete</button>` : ''}
+            <button class="btn btn-sm" onclick="event.stopPropagation(); viewStorageProperties(decodeURIComponent('${safeJsPath}'), ${isDir})" title="Item Properties">Props</button>
+          </div>
+        </td>
+      </tr>
+    `;
+  }).join("");
+}
+
+window.selectStorageRow = function(event, itemName) {
+  selectedItemName = itemName;
+  document.querySelectorAll(".explorer-row").forEach(tr => tr.classList.remove("selected"));
+  const row = event.currentTarget;
+  if (row) row.classList.add("selected");
+};
+
+function renderBreadcrumbs(path) {
+  const container = document.getElementById("storage-breadcrumbs");
+  if (!container) return;
+
+  const parts = path ? path.split("/").filter(Boolean) : [];
+  let html = `<span class="crumb ${parts.length === 0 ? 'current' : ''}" onclick="loadStorage('', '${selectedStorageNode}', true)">Home</span>`;
+
+  let accumulated = "";
+  parts.forEach((p, index) => {
+    accumulated += (accumulated ? "/" : "") + p;
+    const isLast = index === parts.length - 1;
+    const clickPath = accumulated;
+    html += ` <span class="cell-muted">&gt;</span> <span class="crumb ${isLast ? 'current' : ''}" ${!isLast ? `onclick="loadStorage('${clickPath}', '${selectedStorageNode}', true)"` : ''}>${escapeHtml(p)}</span>`;
+  });
+
+  container.innerHTML = html;
+}
+
+// Download folder as ZIP handler
+window.downloadFolderZip = async function(event, path, node, folderName) {
+  if (event) {
+    event.stopPropagation();
+    event.preventDefault();
+  }
+  const btn = event?.currentTarget;
+  const originalText = btn ? btn.textContent : "";
+  if (btn) {
+    btn.textContent = "Zipping...";
+    btn.disabled = true;
+  }
+  try {
+    const nodeObj = cachedStorageNodes.find(n => n.name === node || n.node_id === node);
+    const isLocal = !nodeObj || nodeObj.is_local;
+    const url = isLocal
+      ? `/storage/download?path=${encodeURIComponent(path)}&format=zip`
+      : `/storage/download?node=${encodeURIComponent(node)}&path=${encodeURIComponent(path)}&format=zip`;
+
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${folderName || 'folder'}.zip`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  } catch (err) {
+    showCustomAlert({ title: "ZIP Download Failed", message: err.message, isError: true });
+  } finally {
+    if (btn) {
+      setTimeout(() => {
+        btn.textContent = originalText;
+        btn.disabled = false;
+      }, 1500);
+    }
+  }
+};
+
+// Drag and Drop File Dropzone
+const dropzone = document.getElementById("storage-dropzone");
+if (dropzone) {
+  ['dragenter', 'dragover'].forEach(eventName => {
+    dropzone.addEventListener(eventName, (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      dropzone.classList.add('drag-active');
+    }, false);
+  });
+
+  ['dragleave', 'dragend'].forEach(eventName => {
+    dropzone.addEventListener(eventName, (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      dropzone.classList.remove('drag-active');
+    }, false);
+  });
+
+  dropzone.addEventListener('drop', async (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    dropzone.classList.remove('drag-active');
+    const dt = e.dataTransfer;
+    if (dt && dt.items && dt.items.length > 0) {
+      await handleDroppedEntries(dt.items);
+    } else if (dt && dt.files && dt.files.length > 0) {
+      uploadFiles(dt.files);
+    }
+  }, false);
+}
+
+// Handle dropped items with directory traversal support
+async function handleDroppedEntries(dataTransferItems) {
+  const entries = [];
+  for (let i = 0; i < dataTransferItems.length; i++) {
+    const item = dataTransferItems[i];
+    if (typeof item.webkitGetAsEntry === "function") {
+      const entry = item.webkitGetAsEntry();
+      if (entry) entries.push(entry);
+    }
+  }
+
+  if (entries.length === 0) return;
+
+  const fileEntries = [];
+  async function readEntry(entry, path = "") {
+    if (entry.isFile) {
+      const file = await new Promise((resolve) => entry.file(resolve));
+      Object.defineProperty(file, "webkitRelativePath", {
+        value: path ? `${path}/${file.name}` : file.name,
+        writable: true
+      });
+      fileEntries.push(file);
+    } else if (entry.isDirectory) {
+      const dirReader = entry.createReader();
+      const subEntries = await new Promise((resolve) => {
+        const results = [];
+        function readBatch() {
+          dirReader.readEntries((batch) => {
+            if (!batch || batch.length === 0) {
+              resolve(results);
+            } else {
+              results.push(...batch);
+              readBatch();
+            }
+          }, () => resolve(results));
+        }
+        readBatch();
+      });
+      const newPath = path ? `${path}/${entry.name}` : entry.name;
+      for (const sub of subEntries) {
+        await readEntry(sub, newPath);
+      }
+    }
+  }
+
+  for (const entry of entries) {
+    await readEntry(entry, "");
+  }
+
+  if (fileEntries.length > 0) {
+    handleFolderUpload(fileEntries);
+  }
+}
+
+// Upload file(s) helper (routes through unified chunked upload queue with 90 MB batching)
+async function uploadFiles(fileList) {
+  if (!fileList || fileList.length === 0) return;
+  await window.handleFolderUpload(fileList, false);
+}
+
+// Folder Upload State and Orchestration
+let folderUploadState = {
+  active: false,
+  cancelled: false,
+  files: [],
+  failedQueue: [],
+  completedCount: 0,
+  completedBytes: 0,
+  totalBytes: 0,
+  targetPath: "",
+  targetNode: "",
+  abortController: null
+};
+
+window.openFolderUploadModal = function() {
+  const modal = document.getElementById("storage-upload-modal-backdrop");
+  if (!modal) return;
+  modal.style.display = "flex";
+  const progContainer = document.getElementById("upload-progress-container");
+  const summaryContainer = document.getElementById("upload-summary-container");
+  if (progContainer) progContainer.style.display = "block";
+  if (summaryContainer) summaryContainer.style.display = "none";
+  document.getElementById("upload-cancel-btn").style.display = "inline-block";
+  document.getElementById("upload-cancel-btn").disabled = false;
+  document.getElementById("upload-done-btn").style.display = "none";
+  document.getElementById("upload-retry-btn").style.display = "none";
+  document.getElementById("upload-overwrite-retry-btn").style.display = "none";
+};
+
+window.closeFolderUploadModal = function() {
+  if (folderUploadState.active && !folderUploadState.cancelled && folderUploadState.completedCount < folderUploadState.files.length) {
+    if (confirm("Upload is currently in progress. Cancel remaining uploads?")) {
+      cancelFolderUpload();
+    } else {
+      return;
+    }
+  }
+  const modal = document.getElementById("storage-upload-modal-backdrop");
+  if (modal) modal.style.display = "none";
+  folderUploadState.active = false;
+};
+
+window.cancelFolderUpload = function() {
+  folderUploadState.cancelled = true;
+  document.getElementById("upload-cancel-btn").disabled = true;
+  document.getElementById("upload-progress-status").textContent = "Cancelling remaining uploads...";
+  if (folderUploadState.abortController) {
+    try {
+      folderUploadState.abortController.abort();
+    } catch (e) {}
+  }
+};
+
+window.handleFolderUpload = async function(fileList, overwrite = false) {
+  if (!fileList || fileList.length === 0) return;
+  const files = Array.from(fileList);
+
+  folderUploadState.active = true;
+  folderUploadState.cancelled = false;
+  folderUploadState.files = files;
+  folderUploadState.failedQueue = [];
+  folderUploadState.completedCount = 0;
+  folderUploadState.completedBytes = 0;
+  folderUploadState.targetPath = currentPath;
+  folderUploadState.targetNode = selectedStorageNode;
+  folderUploadState.totalBytes = files.reduce((acc, f) => acc + (f.size || 0), 0);
+
+  openFolderUploadModal();
+  await executeFolderUploadQueue(overwrite);
+};
+
+window.retryFailedUploads = async function(overwrite = false) {
+  const retryFiles = folderUploadState.failedQueue.map(item => item.file);
+  if (retryFiles.length === 0) return;
+
+  folderUploadState.active = true;
+  folderUploadState.cancelled = false;
+  folderUploadState.files = retryFiles;
+  folderUploadState.failedQueue = [];
+  folderUploadState.completedCount = 0;
+  folderUploadState.completedBytes = 0;
+  folderUploadState.totalBytes = retryFiles.reduce((acc, f) => acc + (f.size || 0), 0);
+
+  const progContainer = document.getElementById("upload-progress-container");
+  const summaryContainer = document.getElementById("upload-summary-container");
+  if (progContainer) progContainer.style.display = "block";
+  if (summaryContainer) summaryContainer.style.display = "none";
+  document.getElementById("upload-cancel-btn").style.display = "inline-block";
+  document.getElementById("upload-cancel-btn").disabled = false;
+  document.getElementById("upload-done-btn").style.display = "none";
+  document.getElementById("upload-retry-btn").style.display = "none";
+  document.getElementById("upload-overwrite-retry-btn").style.display = "none";
+
+  await executeFolderUploadQueue(overwrite);
+};
+
+const UPLOAD_CHUNK_SIZE = 90 * 1024 * 1024; // 90 MB per batch to stay under Cloudflare 100 MB limit
+
+async function executeFolderUploadQueue(overwrite = false) {
+  const uploadBtn = document.getElementById("upload-file-btn");
+  const folderBtn = document.getElementById("upload-folder-btn");
+  if (uploadBtn) uploadBtn.disabled = true;
+  if (folderBtn) folderBtn.disabled = true;
+
+  const files = Array.isArray(folderUploadState.files) ? folderUploadState.files : [];
+  const totalFiles = files.length;
+
+  try {
+    const nodesList = Array.isArray(cachedStorageNodes) ? cachedStorageNodes : [];
+    const nodeObj = nodesList.find(n => n.name === folderUploadState.targetNode || n.node_id === folderUploadState.targetNode);
+    const isLocal = !nodeObj || nodeObj.is_local;
+    const conflictMode = overwrite ? "overwrite" : "fail";
+
+    for (let i = 0; i < totalFiles; i++) {
+      if (folderUploadState.cancelled) break;
+
+      const file = files[i];
+      const relPath = file.webkitRelativePath || file.name;
+      const totalChunks = file.size > UPLOAD_CHUNK_SIZE ? Math.ceil(file.size / UPLOAD_CHUNK_SIZE) : 1;
+      const uploadId = totalChunks > 1 ? `${Date.now()}_${Math.random().toString(36).slice(2, 10)}` : "";
+
+      let fileFailed = false;
+      for (let chunkIdx = 0; chunkIdx < totalChunks; chunkIdx++) {
+        if (folderUploadState.cancelled) break;
+
+        const start = chunkIdx * UPLOAD_CHUNK_SIZE;
+        const end = Math.min(file.size, start + UPLOAD_CHUNK_SIZE);
+        const chunkBlob = totalChunks > 1 ? file.slice(start, end) : file;
+
+        const pct = folderUploadState.totalBytes > 0
+          ? Math.round((folderUploadState.completedBytes / folderUploadState.totalBytes) * 100)
+          : Math.round((i / Math.max(1, totalFiles)) * 100);
+
+        const progStatus = document.getElementById("upload-progress-status");
+        const progPct = document.getElementById("upload-progress-pct");
+        const progBar = document.getElementById("upload-progress-bar");
+        const currFile = document.getElementById("upload-current-file");
+        const statsDetail = document.getElementById("upload-stats-detail");
+
+        if (progStatus) {
+          progStatus.textContent = totalChunks > 1
+            ? `Uploading file ${i + 1} of ${totalFiles} (batch ${chunkIdx + 1}/${totalChunks}, 90 MB max)...`
+            : `Uploading file ${i + 1} of ${totalFiles}...`;
+        }
+        if (progPct) progPct.textContent = `${pct}%`;
+        if (progBar) progBar.style.width = `${pct}%`;
+        if (currFile) currFile.textContent = relPath;
+        if (statsDetail) {
+          statsDetail.textContent = `${folderUploadState.completedCount} / ${totalFiles} completed (${formatBytes(folderUploadState.completedBytes)} / ${formatBytes(folderUploadState.totalBytes)})`;
+        }
+
+        folderUploadState.abortController = new AbortController();
+        const formData = new FormData();
+        formData.append("file", chunkBlob, file.name);
+
+        let uploadUrl = `/storage/upload?path=${encodeURIComponent(folderUploadState.targetPath)}` +
+          `&relative_path=${encodeURIComponent(relPath)}` +
+          (isLocal ? '' : `&node=${encodeURIComponent(folderUploadState.targetNode)}`) +
+          `&conflict=${conflictMode}`;
+        if (totalChunks > 1) {
+          uploadUrl += `&upload_id=${encodeURIComponent(uploadId)}&chunk_index=${chunkIdx}&total_chunks=${totalChunks}`;
+        }
+
+        try {
+          const res = await fetch(uploadUrl, {
+            method: "POST",
+            body: formData,
+            signal: folderUploadState.abortController.signal
+          });
+
+          if (res.status === 409) {
+            folderUploadState.failedQueue.push({
+              file,
+              relPath,
+              error: "File already exists",
+              isConflict: true
+            });
+            fileFailed = true;
+            break;
+          } else if (!res.ok) {
+            const errJson = await res.json().catch(() => ({}));
+            folderUploadState.failedQueue.push({
+              file,
+              relPath,
+              error: errJson.error || res.statusText || `HTTP ${res.status}`,
+              isConflict: false
+            });
+            fileFailed = true;
+            break;
+          } else {
+            folderUploadState.completedBytes += (end - start);
+          }
+        } catch (err) {
+          if (err.name === "AbortError" || folderUploadState.cancelled) {
+            folderUploadState.failedQueue.push({
+              file,
+              relPath,
+              error: "Upload cancelled by user",
+              isConflict: false
+            });
+            fileFailed = true;
+            break;
+          } else {
+            folderUploadState.failedQueue.push({
+              file,
+              relPath,
+              error: err.message || "Network error",
+              isConflict: false
+            });
+            fileFailed = true;
+            break;
+          }
+        }
+      }
+
+      if (!fileFailed && !folderUploadState.cancelled) {
+        folderUploadState.completedCount++;
+      }
+    }
+  } finally {
+    // Restore toolbar buttons
+    if (uploadBtn) uploadBtn.disabled = false;
+    if (folderBtn) folderBtn.disabled = false;
+    folderUploadState.active = false;
+  }
+
+  // Render Completion Summary
+  const progContainer = document.getElementById("upload-progress-container");
+  const summaryContainer = document.getElementById("upload-summary-container");
+  const summaryBadge = document.getElementById("upload-summary-badge");
+  const resultsList = document.getElementById("upload-results-list");
+  const resultsTitle = document.getElementById("upload-results-title");
+
+  if (progContainer) progContainer.style.display = "none";
+  if (summaryContainer) summaryContainer.style.display = "block";
+
+  const cancelBtn = document.getElementById("upload-cancel-btn");
+  const doneBtn = document.getElementById("upload-done-btn");
+  const retryBtn = document.getElementById("upload-retry-btn");
+  const overwriteRetryBtn = document.getElementById("upload-overwrite-retry-btn");
+
+  if (cancelBtn) cancelBtn.style.display = "none";
+  if (doneBtn) doneBtn.style.display = "inline-block";
+
+  const hasConflicts = folderUploadState.failedQueue.some(item => item.isConflict);
+  const hasOtherErrors = folderUploadState.failedQueue.some(item => !item.isConflict && item.error !== "Upload cancelled by user");
+
+  if (folderUploadState.cancelled) {
+    if (summaryBadge) {
+      summaryBadge.style.background = "rgba(234, 179, 8, 0.15)";
+      summaryBadge.style.color = "#eab308";
+      summaryBadge.textContent = `Upload Cancelled: ${folderUploadState.completedCount} uploaded, ${folderUploadState.failedQueue.length} skipped.`;
+    }
+  } else if (folderUploadState.failedQueue.length === 0) {
+    if (summaryBadge) {
+      summaryBadge.style.background = "rgba(34, 197, 94, 0.15)";
+      summaryBadge.style.color = "#22c55e";
+      summaryBadge.textContent = `✓ Successfully uploaded all ${folderUploadState.completedCount} files (${formatBytes(folderUploadState.completedBytes)}).`;
+    }
+    if (resultsList) resultsList.innerHTML = `<div class="cell-muted" style="color: #22c55e;">All items uploaded cleanly.</div>`;
+    if (resultsTitle) resultsTitle.style.display = "none";
+  } else {
+    if (summaryBadge) {
+      summaryBadge.style.background = "rgba(239, 68, 68, 0.15)";
+      summaryBadge.style.color = "#ef4444";
+      summaryBadge.textContent = `Uploaded ${folderUploadState.completedCount} of ${totalFiles} files. ${folderUploadState.failedQueue.length} item(s) failed or conflicted.`;
+    }
+    if (resultsTitle) resultsTitle.style.display = "block";
+    if (resultsList) {
+      resultsList.innerHTML = folderUploadState.failedQueue.map(item => `
+        <div style="padding: 4px 0; border-bottom: 1px solid var(--border-color, #333); display: flex; justify-content: space-between; gap: 8px;">
+          <span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${escapeHtml(item.relPath)}</span>
+          <span style="color: ${item.isConflict ? '#eab308' : '#ef4444'}; font-weight: 500; flex-shrink: 0;">${escapeHtml(item.error)}</span>
+        </div>
+      `).join("");
+    }
+    if (hasConflicts && overwriteRetryBtn) {
+      overwriteRetryBtn.style.display = "inline-block";
+    }
+    if (hasOtherErrors && retryBtn) {
+      retryBtn.style.display = "inline-block";
+    }
+  }
+
+  // Refresh storage directory listing
+  loadStorage(currentPath, selectedStorageNode, false);
+}
+
+// Create folder handler (using custom modal)
+async function handleCreateFolder() {
+  const name = await showCustomPrompt({
+    title: "New folder",
+    label: "Folder name",
+    placeholder: "e.g. documents",
+    confirmText: "Create",
+    validate: (val) => {
+      if (!val) return "Folder name cannot be empty.";
+      if (/[\\/:\*\?"<>\|\x00]/.test(val) || val.includes("..")) return "Invalid directory name characters.";
+      return "";
+    }
+  });
+  if (!name) return;
+
+  let nodeObj = cachedStorageNodes.find(n => n.name === selectedStorageNode || n.node_id === selectedStorageNode);
+  const isLocal = !nodeObj || nodeObj.is_local;
+  const mkdirUrl = isLocal
+    ? `/storage/mkdir?path=${encodeURIComponent(currentPath)}`
+    : `/storage/mkdir?node=${encodeURIComponent(selectedStorageNode)}&path=${encodeURIComponent(currentPath)}`;
+
+  try {
+    await apiFetch(mkdirUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name, path: currentPath })
+    });
+    loadStorage(currentPath, selectedStorageNode, false);
+  } catch (err) {
+    showCustomAlert({ title: "Folder Creation Failed", message: err.message, isError: true });
+  }
+}
+
+// Rename item (using custom modal)
+window.renameItem = async function(itemRelPath) {
+  const oldName = itemRelPath.split("/").pop();
+  const newName = await showCustomPrompt({
+    title: "Rename item",
+    label: "New name",
+    initialValue: oldName,
+    confirmText: "Rename",
+    validate: (val) => {
+      if (!val) return "Name cannot be empty.";
+      if (val === oldName) return "New name must be different.";
+      if (/[\\/:\*\?"<>\|\x00]/.test(val) || val.includes("..")) return "Invalid filename characters.";
+      return "";
+    }
+  });
+  if (!newName) return;
+
+  let nodeObj = cachedStorageNodes.find(n => n.name === selectedStorageNode || n.node_id === selectedStorageNode);
+  const isLocal = !nodeObj || nodeObj.is_local;
+  const renameUrl = isLocal
+    ? `/storage/rename`
+    : `/storage/rename?node=${encodeURIComponent(selectedStorageNode)}`;
+
+  try {
+    await apiFetch(renameUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        path: itemRelPath,
+        new_name: newName
+      })
+    });
+    loadStorage(currentPath, selectedStorageNode, false);
+  } catch (err) {
+    showCustomAlert({ title: "Rename Failed", message: err.message, isError: true });
+  }
+};
+
+// Delete item (using custom modal)
+window.deleteItem = async function(itemRelPath, isDir) {
+  const itemName = itemRelPath.split("/").pop();
+  const confirmed = await showCustomConfirm({
+    title: `Delete ${isDir ? 'Folder' : 'File'}`,
+    message: `Delete "${itemName}"?\n\nThis action cannot be undone.`,
+    confirmText: "Delete",
+    isDanger: true
+  });
+  if (!confirmed) return;
+
+  let nodeObj = cachedStorageNodes.find(n => n.name === selectedStorageNode || n.node_id === selectedStorageNode);
+  const isLocal = !nodeObj || nodeObj.is_local;
+  const deleteUrl = isLocal
+    ? `/storage?path=${encodeURIComponent(itemRelPath)}`
+    : `/storage?node=${encodeURIComponent(selectedStorageNode)}&path=${encodeURIComponent(itemRelPath)}`;
+
+  try {
+    await apiFetch(deleteUrl, {
+      method: "DELETE"
+    });
+    loadStorage(currentPath, selectedStorageNode, false);
+  } catch (err) {
+    showCustomAlert({ title: "Delete Failed", message: err.message, isError: true });
+  }
+};
+
+// View Storage Item Properties (Windows Explorer Style)
+window.viewStorageProperties = function(itemRelPath, isDir) {
+  const itemName = itemRelPath.split("/").pop();
+  const item = cachedStorageItems.find(i => i.name === itemName);
+
+  const panel = document.getElementById("storage-properties-panel");
+  const title = document.getElementById("storage-props-title");
+  const grid = document.getElementById("storage-props-grid");
+
+  if (title) title.textContent = `Properties: ${itemName}`;
+
+  let nodeObj = cachedStorageNodes.find(n => n.name === selectedStorageNode || n.node_id === selectedStorageNode);
+  const nodeName = nodeObj ? (nodeObj.name || nodeObj.node_id) : (selectedStorageNode || "vivo-y31");
+  const status = (nodeObj?.status || "ONLINE").toUpperCase();
+  const sizeStr = item ? (isDir ? "—" : formatBytes(item.size_bytes)) : "—";
+  const modStr = item?.modified ? formatDateIST(item.modified) : "-";
+  const typeStr = isDir ? "Folder" : getFileTypeCategory(itemName, false);
+  const physPath = `~/PersonalServer/storage/${itemRelPath}`;
+
+  grid.innerHTML = `
+    <div class="detail-item"><span class="detail-label">Name</span><span class="detail-value mono">${escapeHtml(itemName)}</span></div>
+    <div class="detail-item"><span class="detail-label">Type</span><span class="detail-value">${typeStr}</span></div>
+    <div class="detail-item"><span class="detail-label">Logical Path</span><span class="detail-value mono">Home/${escapeHtml(itemRelPath)}</span></div>
+    <div class="detail-item"><span class="detail-label">Size</span><span class="detail-value mono">${sizeStr}</span></div>
+    <div class="detail-item"><span class="detail-label">Modified</span><span class="detail-value mono">${modStr}</span></div>
+    <div class="detail-item"><span class="detail-label">Storage Node</span><span class="detail-value mono">${nodeName}</span></div>
+    <div class="detail-item"><span class="detail-label">Physical Path</span><span class="detail-value mono">${physPath}</span></div>
+    <div class="detail-item"><span class="detail-label">Status</span><span class="detail-value text-online">${status === 'ONLINE' ? 'Healthy' : status}</span></div>
+  `;
+
+  const propsPreviewBtn = document.getElementById("storage-props-preview-btn");
+  if (propsPreviewBtn) {
+    propsPreviewBtn.style.display = isDir ? "none" : "inline-flex";
+    propsPreviewBtn.setAttribute("data-item-path", itemRelPath);
+  }
+
+  const propsShareBtn = document.getElementById("storage-props-share-btn");
+  if (propsShareBtn) {
+    propsShareBtn.style.display = isDir ? "none" : "inline-flex";
+    propsShareBtn.setAttribute("data-item-path", itemRelPath);
+  }
+
+  panel.style.display = "block";
+  panel.scrollIntoView({ behavior: "smooth" });
+};
+
+window.closeStorageProperties = function() {
+  const panel = document.getElementById("storage-properties-panel");
+  if (panel) panel.style.display = "none";
+};
+
+window.previewCurrentPropsItem = function() {
+  const propsPreviewBtn = document.getElementById("storage-props-preview-btn");
+  const path = propsPreviewBtn?.getAttribute("data-item-path");
+  if (path) openPreviewModal(path);
+};
+
+window.shareCurrentPropsItem = function() {
+  const propsShareBtn = document.getElementById("storage-props-share-btn");
+  const path = propsShareBtn?.getAttribute("data-item-path");
+  if (path) openShareModal(path);
+};
+
+// ==========================================
+// 4b. Storage Link Sharing (Phase 2A)
+// ==========================================
+
+let currentSharingPath = null;
+let currentSharingIsDir = false;
+
+window.openShareModal = async function(itemRelPath, isDir = false) {
+  currentSharingPath = itemRelPath;
+  currentSharingIsDir = Boolean(isDir);
+  const itemName = itemRelPath.split("/").pop();
+
+  const backdrop = document.getElementById("storage-share-modal-backdrop");
+  const modalTitle = document.getElementById("share-modal-title");
+  const nameEl = document.getElementById("share-file-name");
+  const pathEl = document.getElementById("share-file-path");
+  const loadingEl = document.getElementById("share-modal-loading");
+  const contentEl = document.getElementById("share-modal-content");
+  const toggleInput = document.getElementById("share-toggle-input");
+  const statusText = document.getElementById("share-toggle-status-text");
+  const urlInput = document.getElementById("share-url-input");
+  const linkSection = document.getElementById("share-link-section");
+  const privateSection = document.getElementById("share-private-section");
+  const errorEl = document.getElementById("share-modal-error");
+  const copyBtn = document.getElementById("share-copy-btn");
+
+  if (!backdrop) return;
+
+  if (modalTitle) modalTitle.textContent = isDir ? "Share Folder" : "Share File";
+  if (nameEl) nameEl.textContent = (isDir ? "📁 " : "📄 ") + itemName;
+  if (pathEl) pathEl.textContent = `Logical Path: Home/${itemRelPath}`;
+  if (errorEl) {
+    errorEl.style.display = "none";
+    errorEl.textContent = "";
+  }
+  if (copyBtn) copyBtn.textContent = "Copy Link";
+
+  backdrop.style.display = "flex";
+  if (loadingEl) loadingEl.style.display = "block";
+  if (contentEl) contentEl.style.display = "none";
+
+  try {
+    const cleanNode = (selectedStorageNode && selectedStorageNode !== "auto") ? selectedStorageNode : "";
+    const nodeParam = cleanNode ? `&node=${encodeURIComponent(cleanNode)}` : "";
+    const res = await apiFetch(`/storage/share?path=${encodeURIComponent(itemRelPath)}${nodeParam}`);
+
+    if (res.shared && (res.share_url || res.url)) {
+      if (toggleInput) toggleInput.checked = true;
+      if (statusText) statusText.textContent = "ON";
+      const canonicalUrl = res.share_url || res.url;
+      if (urlInput) urlInput.value = canonicalUrl;
+      if (linkSection) linkSection.style.display = "block";
+      if (privateSection) privateSection.style.display = "none";
+    } else {
+      if (toggleInput) toggleInput.checked = false;
+      if (statusText) statusText.textContent = "OFF";
+      if (urlInput) urlInput.value = "";
+      if (linkSection) linkSection.style.display = "none";
+      if (privateSection) privateSection.style.display = "block";
+    }
+  } catch (err) {
+    if (toggleInput) toggleInput.checked = false;
+    if (statusText) statusText.textContent = "OFF";
+    if (errorEl) {
+      errorEl.textContent = `Failed to query share state: ${err.message}`;
+      errorEl.style.display = "block";
+    }
+  } finally {
+    if (loadingEl) loadingEl.style.display = "none";
+    if (contentEl) contentEl.style.display = "block";
+  }
+};
+
+window.closeShareModal = function() {
+  const backdrop = document.getElementById("storage-share-modal-backdrop");
+  if (backdrop) backdrop.style.display = "none";
+  currentSharingPath = null;
+  currentSharingIsDir = false;
+};
+
+window.toggleFileSharing = async function(event) {
+  if (!currentSharingPath) return;
+
+  const toggleInput = document.getElementById("share-toggle-input");
+  const statusText = document.getElementById("share-toggle-status-text");
+  const urlInput = document.getElementById("share-url-input");
+  const linkSection = document.getElementById("share-link-section");
+  const privateSection = document.getElementById("share-private-section");
+  const errorEl = document.getElementById("share-modal-error");
+  const copyBtn = document.getElementById("share-copy-btn");
+
+  if (errorEl) {
+    errorEl.style.display = "none";
+    errorEl.textContent = "";
+  }
+  if (copyBtn) copyBtn.textContent = "Copy Link";
+
+  const isEnabling = event.target.checked;
+  if (statusText) statusText.textContent = isEnabling ? "ON" : "OFF";
+
+  try {
+    const cleanNode = (selectedStorageNode && selectedStorageNode !== "auto") ? selectedStorageNode : "";
+    if (isEnabling) {
+      const res = await apiFetch("/storage/share", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          path: currentSharingPath,
+          node: cleanNode,
+          is_dir: currentSharingIsDir
+        })
+      });
+
+      const canonicalUrl = res.share_url || res.url;
+      if (!canonicalUrl) {
+        throw new Error("Server did not return a canonical share URL");
+      }
+      if (urlInput) urlInput.value = canonicalUrl;
+      if (linkSection) linkSection.style.display = "block";
+      if (privateSection) privateSection.style.display = "none";
+    } else {
+      const nodeParam = cleanNode ? `&node=${encodeURIComponent(cleanNode)}` : "";
+      await apiFetch(`/storage/share?path=${encodeURIComponent(currentSharingPath)}${nodeParam}`, {
+        method: "DELETE"
+      });
+
+      if (urlInput) urlInput.value = "";
+      if (linkSection) linkSection.style.display = "none";
+      if (privateSection) privateSection.style.display = "block";
+    }
+  } catch (err) {
+    if (toggleInput) toggleInput.checked = !isEnabling;
+    if (statusText) statusText.textContent = !isEnabling ? "ON" : "OFF";
+    if (errorEl) {
+      errorEl.textContent = err.message || "Action failed";
+      errorEl.style.display = "block";
+    }
+  }
+};
+
+window.copyShareUrl = async function() {
+  const urlInput = document.getElementById("share-url-input");
+  const copyBtn = document.getElementById("share-copy-btn");
+  const errorEl = document.getElementById("share-modal-error");
+
+  if (!urlInput || !urlInput.value) {
+    if (errorEl) {
+      errorEl.textContent = "No share link available to copy";
+      errorEl.style.display = "block";
+    }
+    return;
+  }
+
+  const textToCopy = urlInput.value;
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(textToCopy);
+    } else {
+      urlInput.select();
+      document.execCommand("copy");
+    }
+    if (copyBtn) {
+      const origText = copyBtn.textContent;
+      copyBtn.textContent = "Copied!";
+      setTimeout(() => {
+        copyBtn.textContent = origText;
+      }, 2000);
+    }
+  } catch (err) {
+    urlInput.select();
+  }
+};
+
+// ==========================================
+// 4c. Storage Document & Media Preview (Phase 2B)
+// ==========================================
+
+let currentPreviewPath = null;
+
+window.openPreviewModal = async function(itemRelPath) {
+  currentPreviewPath = itemRelPath;
+  const fileName = itemRelPath.split("/").pop();
+  const ext = (fileName.split(".").pop() || "").toLowerCase();
+
+  const backdrop = document.getElementById("storage-preview-modal-backdrop");
+  const titleEl = document.getElementById("preview-modal-title");
+  const iconEl = document.getElementById("preview-modal-icon");
+  const badgeEl = document.getElementById("preview-modal-badge");
+  const metaEl = document.getElementById("preview-modal-meta");
+  const loadingEl = document.getElementById("preview-modal-loading");
+  const contentEl = document.getElementById("preview-modal-content");
+  const openBtn = document.getElementById("preview-modal-open-btn");
+  const downloadBtn = document.getElementById("preview-modal-download-btn");
+
+  if (!backdrop) return;
+
+  if (titleEl) titleEl.textContent = fileName;
+  if (iconEl) iconEl.textContent = getFileIcon(fileName, false);
+  if (badgeEl) badgeEl.textContent = ext ? `.${ext}` : "file";
+  if (metaEl) metaEl.textContent = `Logical Path: Home/${itemRelPath}`;
+
+  const cleanNode = (selectedStorageNode && selectedStorageNode !== "auto") ? selectedStorageNode : "";
+  const nodeParam = cleanNode ? `&node=${encodeURIComponent(cleanNode)}` : "";
+  const previewUrl = `/storage/preview?path=${encodeURIComponent(itemRelPath)}${nodeParam}`;
+  const downloadUrl = `/storage/download?path=${encodeURIComponent(itemRelPath)}${nodeParam}`;
+
+  if (openBtn) openBtn.href = previewUrl;
+  if (downloadBtn) {
+    downloadBtn.href = downloadUrl;
+    downloadBtn.setAttribute("download", fileName);
+  }
+
+  backdrop.style.display = "flex";
+  if (loadingEl) loadingEl.style.display = "flex";
+  if (contentEl) contentEl.innerHTML = "";
+
+  const imageExts = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico"];
+  const textExts = ["txt", "md", "markdown", "json", "yaml", "yml", "py", "js", "css", "sh", "log", "conf", "ini", "env", "csv", "sql", "toml"];
+  const safeSourceExts = ["html", "htm", "svg", "xhtml", "xml"];
+  const audioExts = ["mp3", "wav", "ogg", "m4a", "flac"];
+  const videoExts = ["mp4", "webm", "ogv"];
+
+  try {
+    if (ext === "pdf") {
+      // PDF Viewer via native browser PDF viewer inside iframe
+      if (loadingEl) loadingEl.style.display = "none";
+      contentEl.innerHTML = `
+        <iframe src="${previewUrl}#toolbar=0" class="preview-iframe" title="${escapeHtml(fileName)}"></iframe>
+      `;
+    } else if (imageExts.includes(ext)) {
+      // Image Viewer
+      if (loadingEl) loadingEl.style.display = "none";
+      contentEl.innerHTML = `
+        <div class="preview-img-wrap">
+          <img src="${previewUrl}" class="preview-img" alt="${escapeHtml(fileName)}" onload="document.getElementById('preview-modal-loading')?.style.setProperty('display', 'none');" onerror="this.parentElement.innerHTML='<div class=\\'cell-muted mono\\'>Failed to load image.</div>';" />
+        </div>
+      `;
+    } else if (safeSourceExts.includes(ext)) {
+      // Untrusted HTML & SVG: Display sanitized code source view to prevent XSS execution
+      const resp = await fetch(previewUrl);
+      if (!resp.ok) {
+        throw new Error(`Server returned HTTP ${resp.status}`);
+      }
+      const rawText = await resp.text();
+      if (loadingEl) loadingEl.style.display = "none";
+      contentEl.innerHTML = `
+        <div class="preview-text-wrap">
+          <div class="cell-muted mono" style="font-size:11px; margin-bottom:12px; padding:6px 10px; background:rgba(255,255,255,0.04); border-left: 3px solid var(--status-blue, #58a6ff); border-radius: 4px;">
+            🛡️ Safe Source Preview — Active script execution is disabled for untrusted markup (${ext.toUpperCase()}).
+          </div>
+          <pre class="preview-code mono">${escapeHtml(rawText)}</pre>
+        </div>
+      `;
+    } else if (textExts.includes(ext) || ext === "") {
+      // Plain-text, Markdown, Code, Config files
+      const resp = await fetch(previewUrl);
+      if (!resp.ok) {
+        throw new Error(`Server returned HTTP ${resp.status}`);
+      }
+      const textContent = await resp.text();
+      if (loadingEl) loadingEl.style.display = "none";
+      contentEl.innerHTML = `
+        <div class="preview-text-wrap">
+          <pre class="preview-code mono">${escapeHtml(textContent)}</pre>
+        </div>
+      `;
+    } else if (audioExts.includes(ext)) {
+      if (loadingEl) loadingEl.style.display = "none";
+      contentEl.innerHTML = `
+        <div class="preview-media-wrap">
+          <audio controls autoplay src="${previewUrl}" class="preview-audio"></audio>
+        </div>
+      `;
+    } else if (videoExts.includes(ext)) {
+      if (loadingEl) loadingEl.style.display = "none";
+      contentEl.innerHTML = `
+        <div class="preview-media-wrap">
+          <video controls autoplay src="${previewUrl}" class="preview-video"></video>
+        </div>
+      `;
+    } else {
+      // Unsupported file format
+      if (loadingEl) loadingEl.style.display = "none";
+      contentEl.innerHTML = `
+        <div class="preview-unsupported">
+          <div class="preview-unsupported-icon">${getFileIcon(fileName, false)}</div>
+          <div class="preview-unsupported-title">No preview available for .${escapeHtml(ext)} files</div>
+          <p class="mono cell-muted" style="font-size: 12px; max-width: 360px;">
+            This file type cannot be previewed directly in the browser. You can download the file to inspect it on your local device.
+          </p>
+          <a href="${downloadUrl}" download="${escapeHtml(fileName)}" class="btn btn-primary" style="margin-top: 8px;">Download File</a>
+        </div>
+      `;
+    }
+  } catch (err) {
+    if (loadingEl) loadingEl.style.display = "none";
+    contentEl.innerHTML = `
+      <div class="preview-unsupported">
+        <div class="preview-unsupported-icon" style="color: #f85149;">⚠️</div>
+        <div class="preview-unsupported-title">Preview Unavailable</div>
+        <p class="mono cell-muted" style="font-size: 12px; max-width: 400px;">
+          ${escapeHtml(err.message || "Failed to load document preview.")}
+        </p>
+        <a href="${downloadUrl}" download="${escapeHtml(fileName)}" class="btn btn-sm btn-secondary" style="margin-top: 8px;">Download File Instead</a>
+      </div>
+    `;
+  }
+};
+
+window.closePreviewModal = function() {
+  const backdrop = document.getElementById("storage-preview-modal-backdrop");
+  const contentEl = document.getElementById("preview-modal-content");
+  if (backdrop) backdrop.style.display = "none";
+  if (contentEl) contentEl.innerHTML = "";
+  currentPreviewPath = null;
+};
+
+// ==========================================

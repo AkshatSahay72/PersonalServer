@@ -40,6 +40,14 @@ class TestDashboardJSSyntax(unittest.TestCase):
         self.index_html_path = STATIC_DIR / "index.html"
         self.node_bin = shutil.which("node")
 
+    def _all_js_text(self) -> str:
+        parts = [self.app_js_path.read_text(encoding="utf-8")]
+        js_dir = STATIC_DIR / "js"
+        if js_dir.exists():
+            for jf in sorted(js_dir.glob("*.js")):
+                parts.append(jf.read_text(encoding="utf-8"))
+        return "\n".join(parts)
+
     def test_01_static_files_exist(self):
         """Verify static files exist on disk."""
         self.assertTrue(self.app_js_path.exists(), "app.js missing from static directory")
@@ -78,7 +86,7 @@ class TestDashboardJSSyntax(unittest.TestCase):
                 # Verify core entry points are intact
                 self.assertIn("function navigate()", content)
                 self.assertIn("async function loadNodes()", content)
-                self.assertIn("async function loadJobs()", content)
+                self.assertIn("async function loadJobs()", self._all_js_text())
                 self.assertIn("navigate();", content)
         finally:
             server.shutdown()
@@ -93,7 +101,7 @@ class TestDashboardJSSyntax(unittest.TestCase):
 const fs = require('fs');
 const vm = require('vm');
 
-const code = fs.readFileSync(process.argv[1], 'utf8');
+const _path = require('path'); const _jsDir = _path.join(_path.dirname(process.argv[1]), 'js'); const _extras = fs.existsSync(_jsDir) ? fs.readdirSync(_jsDir).filter(f => f.endsWith('.js')).sort().map(f => fs.readFileSync(_path.join(_jsDir, f), 'utf8')).join('\\n') : ''; const code = fs.readFileSync(process.argv[1], 'utf8') + '\\n' + _extras;
 const fetchCalls = [];
 
 const mockDoc = {
@@ -157,7 +165,7 @@ setTimeout(() => {
 
     def test_05_job_deletion_ui_elements(self):
         """Verify app.js and index.html contain required job deletion UI routines."""
-        app_js = self.app_js_path.read_text(encoding="utf-8")
+        app_js = self._all_js_text()
         self.assertIn("confirmDeleteJob", app_js)
         self.assertIn("deleteJobFromDetail", app_js)
         self.assertIn("inFlightJobDeletions", app_js)
@@ -169,7 +177,7 @@ setTimeout(() => {
 
     def test_06_storage_share_ui_elements(self):
         """Verify app.js and index.html contain required storage sharing UI elements."""
-        app_js = self.app_js_path.read_text(encoding="utf-8")
+        app_js = self._all_js_text()
         self.assertIn("openShareModal", app_js)
         self.assertIn("closeShareModal", app_js)
         self.assertIn("toggleFileSharing", app_js)
@@ -185,7 +193,7 @@ setTimeout(() => {
 
     def test_07_storage_preview_ui_elements(self):
         """Verify app.js and index.html contain required storage preview modal UI elements."""
-        app_js = self.app_js_path.read_text(encoding="utf-8")
+        app_js = self._all_js_text()
         self.assertIn("openPreviewModal", app_js)
         self.assertIn("closePreviewModal", app_js)
         self.assertIn("previewCurrentPropsItem", app_js)
@@ -208,7 +216,7 @@ setTimeout(() => {
 const fs = require('fs');
 const vm = require('vm');
 
-const code = fs.readFileSync(process.argv[1], 'utf8');
+const _path = require('path'); const _jsDir = _path.join(_path.dirname(process.argv[1]), 'js'); const _extras = fs.existsSync(_jsDir) ? fs.readdirSync(_jsDir).filter(f => f.endsWith('.js')).sort().map(f => fs.readFileSync(_path.join(_jsDir, f), 'utf8')).join('\\n') : ''; const code = fs.readFileSync(process.argv[1], 'utf8') + '\\n' + _extras;
 const fetchCalls = [];
 
 const elements = {};
@@ -434,7 +442,7 @@ runTests().catch(err => {
         self.assertIn("file-table", sf_content)
 
         # Check app.js for folder share wiring
-        app_js = self.app_js_path.read_text(encoding="utf-8")
+        app_js = self._all_js_text()
         self.assertIn("currentSharingIsDir", app_js)
         self.assertIn("openShareModal(decodeURIComponent('${safeJsPath}'), ${isDir})", app_js)
         self.assertIn("is_dir: currentSharingIsDir", app_js)
