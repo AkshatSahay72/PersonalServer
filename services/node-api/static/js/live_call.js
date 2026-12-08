@@ -30,6 +30,8 @@ let liveCallSwitchingCamera = false;
 let liveCallAudioGainNode = null;
 let liveCallListenGain = 2.5;
 let liveCallSpeakerVolume = 1.0;
+let liveCallWebSocket = null;
+let liveCallWsPingTimer = null;
 
 async function loadLiveCall() {
   await populateCallDevices();
@@ -286,9 +288,7 @@ async function startLiveCallSession() {
 
     updateCallControlsUI(true);
     startLiveCallDurationTimer();
-    startLiveCallStreamOrLoop(nodeId);
-    startLiveCallAudioReceiver(nodeId);
-    startLiveCallStatusPolling(nodeId);
+    startLiveCallWebSocket(nodeId);
   } catch (err) {
     console.error("Start live call error:", err);
     showCallError(`Call failed: ${err.message}`);
@@ -334,6 +334,14 @@ function stopLiveCallLoops() {
   liveCallFallbackStarted = false;
   liveCallConsecutiveInactivePolls = 0;
   liveCallSwitchingCamera = false;
+  if (liveCallWsPingTimer) {
+    clearInterval(liveCallWsPingTimer);
+    liveCallWsPingTimer = null;
+  }
+  if (liveCallWebSocket) {
+    try { liveCallWebSocket.close(); } catch (e) {}
+    liveCallWebSocket = null;
+  }
   if (liveCallFetchAbortController) {
     liveCallFetchAbortController.abort();
     liveCallFetchAbortController = null;
@@ -369,6 +377,155 @@ function startLiveCallDurationTimer() {
     const ss = String(elapsedSec % 60).padStart(2, "0");
     if (durationBadge) durationBadge.textContent = `${mm}:${ss}`;
   }, 1000);
+}
+
+function startLiveCallWebSocket(nodeId) {
+  if (typeof WebSocket === "undefined") {
+    startLiveCallStreamOrLoop(nodeId);
+    startLiveCallAudioReceiver(nodeId);
+    startLiveCallStatusPolling(nodeId);
+    return;
+  }
+  liveCallFrameLoopActive = true;
+  liveCallAudioReceiverActive = true;
+  liveCallFpsCounter = 0;
+
+  const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+  if (AudioContextClass && (!liveCallAudioPlayContext || liveCallAudioPlayContext.state === "closed")) {
+    liveCallAudioPlayContext = new AudioContextClass();
+  }
+  if (liveCallAudioPlayContext && liveCallAudioPlayContext.state === "suspended") {
+    liveCallAudioPlayContext.resume().catch(() => {});
+  }
+
+  const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+  const camId = liveCallCurrentFacing === "front" ? "1" : "0";
+  const wsUrl = `${proto}//${window.location.host}/api/nodes/${encodeURIComponent(nodeId)}/live-call/ws?camera_id=${camId}&quality=480p&fps=15&audio=${liveCallMicEnabled ? "true" : "false"}`;
+
+  let wsOpened = false;
+  let fellBack = false;
+  const engageHttpFallback = () => {
+    if (fellBack || !activeLiveCallSession || activeLiveCallSession.nodeId !== nodeId) return;
+    fellBack = true;
+    console.info("Live Call WS fallback -> engaging MJPEG + HTTP audio");
+    startLiveCallStreamOrLoop(nodeId);
+    startLiveCallAudioReceiver(nodeId);
+    startLiveCallStatusPolling(nodeId);
+  };
+
+  const ws = new WebSocket(wsUrl);
+  ws.binaryType = "arraybuffer";
+  liveCallWebSocket = ws;
+
+  const connectTimeout = setTimeout(() => {
+    if (!wsOpened && liveCallWebSocket === ws) {
+      try { ws.close(); } catch (_) {}
+      engageHttpFallback();
+    }
+  }, 3000);
+
+  ws.onopen = () => {
+    wsOpened = true;
+    clearTimeout(connectTimeout);
+    if (liveCallFpsTimer) clearInterval(liveCallFpsTimer);
+    liveCallFpsTimer = setInterval(() => {
+      const fpsBadge = document.getElementById("call-fps-badge");
+      if (fpsBadge && liveCallFpsCounter > 0) fpsBadge.textContent = `${liveCallFpsCounter} FPS`;
+      liveCallFpsCounter = 0;
+    }, 1000);
+    if (liveCallWsPingTimer) clearInterval(liveCallWsPingTimer);
+    liveCallWsPingTimer = setInterval(() => {
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: "ping" }));
+      }
+    }, 5000);
+  };
+
+  ws.onmessage = (ev) => {
+    if (!activeLiveCallSession || activeLiveCallSession.nodeId !== nodeId) return;
+    if (typeof ev.data === "string") {
+      try {
+        const msg = JSON.parse(ev.data);
+        if (msg.type === "status" && msg.status) {
+          _applyLiveCallStatusData(msg.status);
+        } else if (msg.type === "terminated") {
+          handleRemoteSessionTermination();
+        }
+      } catch (_) {}
+      return;
+    }
+
+    const bytes = new Uint8Array(ev.data);
+    if (bytes.length < 2) return;
+    const pktType = bytes[0];
+    if (pktType === 0x01) {
+      const blob = new Blob([bytes.subarray(1)], { type: "image/jpeg" });
+      const objUrl = URL.createObjectURL(blob);
+      const img = document.getElementById("call-video-stream");
+      if (img) {
+        const old = img.src;
+        img.src = objUrl;
+        img.style.display = "block";
+        if (old && old.startsWith("blob:")) URL.revokeObjectURL(old);
+      }
+      liveCallFpsCounter++;
+    } else if (pktType === 0x02 && bytes.length > 4 && liveCallMicEnabled) {
+      const sr = (bytes[1] << 8) | bytes[2];
+      const ch = bytes[3] || 1;
+      playRawPcmBytes(bytes.subarray(4), sr || 16000, ch);
+    }
+  };
+
+  ws.onerror = () => {
+    clearTimeout(connectTimeout);
+    engageHttpFallback();
+  };
+
+  ws.onclose = () => {
+    clearTimeout(connectTimeout);
+    if (liveCallWsPingTimer) {
+      clearInterval(liveCallWsPingTimer);
+      liveCallWsPingTimer = null;
+    }
+    if (liveCallWebSocket === ws) liveCallWebSocket = null;
+    if (!wsOpened) engageHttpFallback();
+  };
+}
+
+function playRawPcmBytes(bytes, sampleRate, channels) {
+  try {
+    const alignedLen = bytes.byteLength - (bytes.byteLength % 2);
+    if (alignedLen <= 0) return;
+    const copy = bytes.slice(0, alignedLen);
+    const int16 = new Int16Array(copy.buffer);
+    const numSamples = Math.floor(int16.length / channels);
+    if (numSamples <= 0 || !liveCallAudioPlayContext || liveCallAudioPlayContext.state === "closed") return;
+    const audioBuf = liveCallAudioPlayContext.createBuffer(channels, numSamples, sampleRate);
+    for (let ch = 0; ch < channels; ch++) {
+      const channelData = audioBuf.getChannelData(ch);
+      for (let i = 0; i < numSamples; i++) {
+        channelData[i] = int16[i * channels + ch] / 32768.0;
+      }
+    }
+    const source = liveCallAudioPlayContext.createBufferSource();
+    source.buffer = audioBuf;
+    if (!liveCallAudioGainNode || liveCallAudioGainNode.context !== liveCallAudioPlayContext) {
+      liveCallAudioGainNode = liveCallAudioPlayContext.createGain();
+      liveCallAudioGainNode.gain.value = liveCallListenGain;
+      const compressor = liveCallAudioPlayContext.createDynamicsCompressor();
+      liveCallAudioGainNode.connect(compressor);
+      compressor.connect(liveCallAudioPlayContext.destination);
+    }
+    source.connect(liveCallAudioGainNode);
+    const currentTime = liveCallAudioPlayContext.currentTime;
+    if (liveCallAudioNextPlayTime < currentTime) {
+      liveCallAudioNextPlayTime = currentTime + 0.02;
+    }
+    source.start(liveCallAudioNextPlayTime);
+    liveCallAudioNextPlayTime += audioBuf.duration;
+  } catch (err) {
+    console.debug("Error playing PCM bytes:", err);
+  }
 }
 
 function startLiveCallStreamOrLoop(nodeId) {
@@ -519,37 +676,56 @@ function playRawPcmChunk(b64, sampleRate, channels) {
     for (let i = 0; i < len; i++) {
       bytes[i] = binary.charCodeAt(i);
     }
-    const int16 = new Int16Array(bytes.buffer);
-    const numSamples = int16.length / channels;
-    if (!liveCallAudioPlayContext || liveCallAudioPlayContext.state === "closed") return;
-    const audioBuf = liveCallAudioPlayContext.createBuffer(channels, numSamples, sampleRate);
-
-    for (let ch = 0; ch < channels; ch++) {
-      const channelData = audioBuf.getChannelData(ch);
-      for (let i = 0; i < numSamples; i++) {
-        channelData[i] = int16[i * channels + ch] / 32768.0;
-      }
-    }
-
-    const source = liveCallAudioPlayContext.createBufferSource();
-    source.buffer = audioBuf;
-    if (!liveCallAudioGainNode || liveCallAudioGainNode.context !== liveCallAudioPlayContext) {
-      liveCallAudioGainNode = liveCallAudioPlayContext.createGain();
-      liveCallAudioGainNode.gain.value = liveCallListenGain;
-      const compressor = liveCallAudioPlayContext.createDynamicsCompressor();
-      liveCallAudioGainNode.connect(compressor);
-      compressor.connect(liveCallAudioPlayContext.destination);
-    }
-    source.connect(liveCallAudioGainNode);
-
-    const currentTime = liveCallAudioPlayContext.currentTime;
-    if (liveCallAudioNextPlayTime < currentTime) {
-      liveCallAudioNextPlayTime = currentTime + 0.02; // Small 20ms jitter buffer
-    }
-    source.start(liveCallAudioNextPlayTime);
-    liveCallAudioNextPlayTime += audioBuf.duration;
+    playRawPcmBytes(bytes, sampleRate, channels);
   } catch (err) {
     console.debug("Error playing raw PCM chunk:", err);
+  }
+}
+
+function _applyLiveCallStatusData(statusData) {
+  if (!statusData) return;
+  if (statusData.session_active === false) {
+    if (!liveCallSwitchingCamera) {
+      liveCallConsecutiveInactivePolls++;
+      if (liveCallConsecutiveInactivePolls >= 3) {
+        handleRemoteSessionTermination();
+      }
+    }
+    return;
+  }
+  liveCallConsecutiveInactivePolls = 0;
+  const sess = statusData.session || {};
+  const frames = sess.frames_received || statusData.captured_frames || 0;
+  const now = performance.now();
+  const dt = (now - liveCallLastStatusTime) / 1000.0;
+  if (dt > 0.5 && liveCallLastFramesReceived > 0) {
+    const deltaFrames = frames - liveCallLastFramesReceived;
+    const measuredFps = Math.max(0, Math.round(deltaFrames / dt));
+    const fpsBadge = document.getElementById("call-fps-badge");
+    if (fpsBadge && measuredFps > 0) fpsBadge.textContent = `${measuredFps} FPS`;
+  }
+  liveCallLastFramesReceived = frames;
+  liveCallLastStatusTime = now;
+  const resBadge = document.getElementById("call-res-badge");
+  if (resBadge && (statusData.resolution || (sess.quality && sess.quality.width))) {
+    resBadge.textContent = statusData.resolution || `${sess.quality.width}x${sess.quality.height}`;
+  }
+  const pillCam = document.getElementById("pill-cam-state");
+  const pillMic = document.getElementById("pill-mic-state");
+  const pillSpk = document.getElementById("pill-spk-state");
+  if (pillCam) {
+    const camOn = statusData.camera_active !== false && statusData.session_active;
+    pillCam.className = camOn ? "hw-pill pill-active" : "hw-pill pill-muted";
+    const facing = statusData.camera_facing || (statusData.camera_id === "1" ? "front" : "back");
+    pillCam.textContent = camOn ? `● Camera (${facing})` : "○ Camera (Off)";
+  }
+  if (pillMic) {
+    pillMic.className = statusData.mic_active ? "hw-pill pill-active" : "hw-pill pill-muted";
+    pillMic.textContent = statusData.mic_active ? "● Mic (Active)" : "○ Mic (Muted)";
+  }
+  if (pillSpk) {
+    pillSpk.className = statusData.speaker_active ? "hw-pill pill-active" : "hw-pill pill-muted";
+    pillSpk.textContent = statusData.speaker_active ? "● Speaker (Active)" : "○ Speaker (Idle)";
   }
 }
 
@@ -632,6 +808,12 @@ function startLiveCallStatusPolling(nodeId) {
 }
 
 async function _liveCallUpdateWithRetry(nodeId, payload) {
+  if (liveCallWebSocket && liveCallWebSocket.readyState === WebSocket.OPEN) {
+    try {
+      liveCallWebSocket.send(JSON.stringify({ type: "update", params: payload }));
+      return { success: true };
+    } catch (_) {}
+  }
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       return await apiFetch(`/api/nodes/${encodeURIComponent(nodeId)}/live-call/update`, {
@@ -777,8 +959,18 @@ async function startPushToTalk() {
       }
 
       // Convert to base64
-      let binary = "";
       const bytes = new Uint8Array(pcm16.buffer);
+      if (liveCallWebSocket && liveCallWebSocket.readyState === WebSocket.OPEN) {
+        const pkt = new Uint8Array(4 + bytes.byteLength);
+        pkt[0] = 0x03;
+        pkt[1] = (16000 >> 8) & 0xff;
+        pkt[2] = 16000 & 0xff;
+        pkt[3] = 1;
+        pkt.set(bytes, 4);
+        liveCallWebSocket.send(pkt.buffer);
+        return;
+      }
+      let binary = "";
       for (let i = 0; i < bytes.byteLength; i++) {
         binary += String.fromCharCode(bytes[i]);
       }

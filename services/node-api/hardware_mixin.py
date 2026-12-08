@@ -7,13 +7,147 @@ for ``NodeAPIHandler``.
 
 import json
 import socket
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 
 
 class HardwareMixin:
-    """OOP mixin providing hardware and live-call HTTP route handlers."""
+    """OOP mixin providing hardware and live-call HTTP and WebSocket route handlers."""
+
+    def _serve_live_call_ws(self, query: dict) -> bool:
+        """Upgrades connection to RFC 6455 WebSocket for multiplexed Live Call video, audio, and control."""
+        from common.ws_protocol import (
+            OP_BINARY, OP_CLOSE, OP_PING, OP_PONG, OP_TEXT,
+            WebSocketConn, is_websocket_upgrade, perform_server_handshake,
+        )
+        if not is_websocket_upgrade(self.headers):
+            self.send_json(426, {"error": "Upgrade Required: Expected WebSocket upgrade"})
+            return True
+
+        if not perform_server_handshake(self.headers, self.wfile):
+            self.send_json(400, {"error": "Invalid WebSocket handshake"})
+            return True
+
+        self.close_connection = True
+        self.connection.settimeout(None)
+        ws = WebSocketConn(self.connection, is_client=False)
+
+        import collections
+        import struct
+        import threading
+        from agent.hardware.manager import HardwareCapabilityManager
+        mgr = HardwareCapabilityManager.get_instance()
+
+        cur_sess = mgr.live_call.current_session
+        if not cur_sess or cur_sess.state.value != "ACTIVE" or not mgr.live_call.is_active():
+            preset_q = query.get("quality", ["480p"])[0] or "480p"
+            cam_id = query.get("camera_id", ["0"])[0] or "0"
+            target_fps = int(query.get("fps", [15])[0] or 15)
+            enable_aud = query.get("audio", ["true"])[0].lower() in ("1", "true", "yes")
+            mgr.live_call.start_session(
+                parameters={
+                    "quality": preset_q,
+                    "camera_id": cam_id,
+                    "fps": target_fps,
+                    "audio_enabled": enable_aud,
+                    "speaker_enabled": True,
+                    "jpeg_quality": 60,
+                },
+                timeout_sec=300.0,
+            )
+
+        audio_q = collections.deque(maxlen=40)
+
+        def _on_audio(pcm_bytes: bytes, sr: int, ch: int):
+            if not ws.closed and pcm_bytes:
+                audio_q.append((pcm_bytes, sr, ch))
+
+        mgr.live_call._audio_listeners.append(_on_audio)
+        stop_ev = threading.Event()
+
+        def _writer_loop():
+            last_ts = 0.0
+            last_status_t = 0.0
+            try:
+                while not stop_ev.is_set() and not ws.closed:
+                    sess = mgr.live_call.current_session
+                    if not sess or sess.state.value != "ACTIVE":
+                        ws.send_text(json.dumps({"type": "terminated", "reason": "Session ended"}))
+                        break
+
+                    # Drain any queued audio immediately
+                    while audio_q and not ws.closed:
+                        pcm, sr, ch = audio_q.popleft()
+                        hdr = b"\x02" + struct.pack(">HB", int(sr), int(ch))
+                        ws.send_binary(hdr + pcm)
+                        mgr.live_call.mark_frame_consumed()
+
+                    frame, ts = mgr.live_call.get_latest_frame_with_timestamp()
+                    if frame and ts > last_ts:
+                        last_ts = ts
+                        mgr.live_call.mark_frame_consumed()
+                        ws.send_binary(b"\x01" + frame)
+
+                    now_t = time.time()
+                    if now_t - last_status_t >= 2.0:
+                        last_status_t = now_t
+                        st = mgr.live_call.get_status()
+                        ws.send_text(json.dumps({"type": "status", "status": st}))
+
+                    mgr.live_call.wait_for_next_frame(timeout=0.03)
+            except Exception:
+                stop_ev.set()
+
+        writer_t = threading.Thread(target=_writer_loop, daemon=True, name="LiveCallWSWriter")
+        writer_t.start()
+
+        try:
+            while not stop_ev.is_set() and not ws.closed:
+                op, payload = ws.recv()
+                if op == OP_CLOSE:
+                    ws.send_close()
+                    break
+                if op == OP_PING:
+                    ws.send_pong(payload)
+                    mgr.live_call.mark_frame_consumed()
+                    continue
+                if op == OP_PONG:
+                    continue
+                if op == OP_TEXT:
+                    try:
+                        msg = json.loads(payload.decode("utf-8"))
+                    except Exception:
+                        continue
+                    mtype = msg.get("type")
+                    if mtype == "ping":
+                        mgr.live_call.mark_frame_consumed()
+                        ws.send_text(json.dumps({"type": "pong"}))
+                    elif mtype == "update":
+                        params = dict(msg.get("params") or msg)
+                        params.pop("type", None)
+                        params.pop("params", None)
+                        res = mgr.live_call.update_session(parameters=params)
+                        ws.send_text(json.dumps({"type": "ack", "action": "update", "result": dict(res)}))
+                    elif mtype == "stop":
+                        mgr.live_call.stop_session("Stopped via WebSocket")
+                        ws.send_text(json.dumps({"type": "terminated", "reason": "Stopped by user"}))
+                        break
+                elif op == OP_BINARY and len(payload) > 4 and payload[0] == 0x03:
+                    sr, ch = struct.unpack(">HB", payload[1:4])
+                    mgr.live_call.send_speaker_audio(payload[4:], sample_rate=sr, channels=ch)
+                    mgr.live_call.mark_frame_consumed()
+        except Exception:
+            pass
+        finally:
+            stop_ev.set()
+            try:
+                mgr.live_call._audio_listeners.remove(_on_audio)
+            except ValueError:
+                pass
+            ws.close()
+        return True
 
     def handle_hardware_get(self, path: str, query: dict) -> bool:
         """Handles GET /hardware/*, /live-camera, and /hardware/live-call/* routes."""
@@ -263,6 +397,13 @@ class HardwareMixin:
             except Exception as e:
                 self.send_json(500, {"error": f"Failed retrieving live call audio: {e}"})
                 return True
+
+        # 3b6. WebSocket Multiplexed Live Call Stream (Option A): GET /hardware/live-call/ws
+        if path in ("/hardware/live-call/ws", "/api/hardware/live-call/ws"):
+            if not self.check_auth():
+                self.send_json(401, {"error": "Unauthorized"})
+                return True
+            return self._serve_live_call_ws(query)
 
         # 3c. Continuous Live Camera Streaming: GET /live-camera or /api/live-camera
         if path in ("/live-camera", "/api/live-camera"):

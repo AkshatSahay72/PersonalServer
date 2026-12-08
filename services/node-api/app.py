@@ -762,8 +762,18 @@ class NodeAPIHandler(StorageMixin, HardwareMixin, GatewayMixin, BaseHTTPRequestH
                 self.send_json(500, {"error": f"Diagnostics error: {e}"})
             return
 
-        # 8a2. Node Diagnostics: GET /api/nodes/<node_id>/diagnostics or /nodes/<node_id>/diagnostics
+        # 8a1. Live Call Multiplexed WebSocket: GET /api/nodes/<node_id>/live-call/ws
         norm_path = path.rstrip("/")
+        if (norm_path.startswith("/api/nodes/") or norm_path.startswith("/nodes/")) and norm_path.endswith("/live-call/ws"):
+            if not self.check_auth():
+                self.send_json(401, {"error": "Unauthorized: Owner authentication required"})
+                return
+            parts = norm_path.strip("/").split("/")
+            nid = parts[-3] if len(parts) >= 4 else "local"
+            self.proxy_live_call_ws(nid, query)
+            return
+
+        # 8a2. Node Diagnostics: GET /api/nodes/<node_id>/diagnostics or /nodes/<node_id>/diagnostics
         if (norm_path.startswith("/api/nodes/") or norm_path.startswith("/nodes/")) and norm_path.endswith("/diagnostics"):
             if not self.check_auth():
                 self.send_json(401, {"error": "Unauthorized: Owner authentication required"})

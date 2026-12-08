@@ -20,6 +20,95 @@ from config.structured_logger import generate_correlation_id
 class GatewayMixin:
     """OOP mixin for controller & app-router reverse proxying."""
 
+    def proxy_live_call_ws(self, node_id: str, query: dict) -> bool:
+        """Handles GET /api/nodes/<node_id>/live-call/ws (local or relayed over Tailscale)."""
+        app_mod = self._app()
+        config = app_mod.load_config()
+        local_id = config.get("NODE_ID", config.get("node_id", ""))
+        local_name = config.get("NODE_NAME", config.get("name", ""))
+        if node_id in ("local", "self", local_id, local_name):
+            return self._serve_live_call_ws(query)
+
+        is_local, remote_endpoint = app_mod.resolve_target_node_endpoint(node_id)
+        if is_local:
+            return self._serve_live_call_ws(query)
+        if not remote_endpoint or remote_endpoint == "INVALID":
+            self.send_json(404, {"error": f"Node '{node_id}' not found or unreachable"})
+            return True
+
+        from common.ws_protocol import connect_ws_client, is_websocket_upgrade, perform_server_handshake
+        if not is_websocket_upgrade(self.headers):
+            self.send_json(426, {"error": "Upgrade Required: Expected WebSocket upgrade"})
+            return True
+
+        parsed_ep = urllib.parse.urlparse(remote_endpoint)
+        host = parsed_ep.hostname
+        port = parsed_ep.port or 8080
+        qs = urllib.parse.urlencode(query, doseq=True)
+        remote_path = f"/hardware/live-call/ws?{qs}" if qs else "/hardware/live-call/ws"
+
+        node_token = ""
+        enrollment_file = app_mod.SECRETS_DIR / "enrollment.token"
+        if enrollment_file.exists():
+            try:
+                node_token = enrollment_file.read_text(encoding="utf-8").strip()
+            except Exception:
+                pass
+        if not node_token:
+            node_token = app_mod.get_controller_auth_token()
+
+        try:
+            remote_sock = connect_ws_client(
+                host,
+                port,
+                remote_path,
+                headers={"Authorization": f"Bearer {node_token}"} if node_token else None,
+                timeout=6.0,
+            )
+        except Exception as e:
+            self.send_json(502, {"error": f"Failed to open WebSocket to node '{node_id}': {e}"})
+            return True
+
+        if not perform_server_handshake(self.headers, self.wfile):
+            remote_sock.close()
+            self.send_json(400, {"error": "Invalid WebSocket handshake"})
+            return True
+
+        self.close_connection = True
+        self.connection.settimeout(None)
+        remote_sock.settimeout(None)
+
+        import threading
+        stop_ev = threading.Event()
+
+        def _pump(src, dst):
+            try:
+                while not stop_ev.is_set():
+                    data = src.recv(65536)
+                    if not data:
+                        break
+                    dst.sendall(data)
+            except Exception:
+                pass
+            finally:
+                stop_ev.set()
+                try:
+                    src.close()
+                except Exception:
+                    pass
+                try:
+                    dst.close()
+                except Exception:
+                    pass
+
+        t1 = threading.Thread(target=_pump, args=(self.connection, remote_sock), daemon=True)
+        t2 = threading.Thread(target=_pump, args=(remote_sock, self.connection), daemon=True)
+        t1.start()
+        t2.start()
+        t1.join()
+        t2.join()
+        return True
+
     def _get_private_gateway_url(self):
         """Derives the private Tailscale/LAN gateway base URL dynamically from request/host state."""
         hdrs = self.headers or {}

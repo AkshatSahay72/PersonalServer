@@ -323,6 +323,54 @@ class TestControllerLiveCallRoutes(unittest.TestCase):
         self.assertEqual(handler.send_json.call_args[0][0], 200)
         self.assertFalse(self.mgr.live_call.is_active())
 
+    def test_07_websocket_multiplexed_live_call_core(self):
+        """Option A: Verify RFC 6455 WebSocket upgrade, ping/pong, update ack, and binary video frame over NodeAPIHandler."""
+        import importlib.util
+        import threading
+        from pathlib import Path
+        from http.server import ThreadingHTTPServer
+        from common.ws_protocol import OP_BINARY, OP_TEXT, WebSocketConn, connect_ws_client
+
+        node_api_path = Path(__file__).resolve().parents[2] / "services" / "node-api" / "app.py"
+        spec = importlib.util.spec_from_file_location("node_api_ws_test_mod", str(node_api_path))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), mod.NodeAPIHandler)
+        server.daemon_threads = True
+        port = server.server_address[1]
+        t = threading.Thread(target=server.serve_forever, daemon=True)
+        t.start()
+        try:
+            sock = connect_ws_client("127.0.0.1", port, "/api/nodes/local/live-call/ws?camera_id=0&fps=15", timeout=10.0)
+            ws = WebSocketConn(sock, is_client=True)
+            ws.send_text(json.dumps({"type": "ping"}))
+            ws.send_text(json.dumps({"type": "update", "params": {"camera": "back", "speaker_volume": 0.8}}))
+
+            got_pong = False
+            got_ack = False
+            got_video = False
+            t0 = time.time()
+            while time.time() - t0 < 10.0 and not (got_pong and got_ack and got_video):
+                op, payload = ws.recv()
+                if op == OP_TEXT:
+                    msg = json.loads(payload.decode("utf-8"))
+                    if msg.get("type") == "pong":
+                        got_pong = True
+                    elif msg.get("type") == "ack" and msg.get("action") == "update":
+                        got_ack = bool(msg.get("result", {}).get("success"))
+                elif op == OP_BINARY and len(payload) > 2 and payload[0] == 0x01:
+                    got_video = True
+
+            self.assertTrue(got_pong, "Expected pong over WebSocket")
+            self.assertTrue(got_ack, "Expected camera/volume update ack over WebSocket")
+            self.assertTrue(got_video, "Expected binary 0x01 JPEG video frame over WebSocket")
+            ws.send_text(json.dumps({"type": "stop"}))
+            ws.close()
+        finally:
+            server.shutdown()
+            server.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()
