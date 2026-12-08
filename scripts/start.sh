@@ -12,6 +12,15 @@ SECRETS_DIR="$CONFIG_DIR/secrets"
 
 mkdir -p "$RUNTIME_DIR" "$LOGS_DIR"
 
+# Auto-snapshot persistent data & secrets outside the git repository
+BACKUP_DIR="${HOME:-/tmp}/PersonalServerBackups/latest"
+if [ -d "$BASE_DIR/controller/data" ] || [ -d "$SECRETS_DIR" ]; then
+    mkdir -p "$BACKUP_DIR/controller_data" "$BACKUP_DIR/secrets" 2>/dev/null || true
+    cp -f "$BASE_DIR/controller/data/"*.json "$BACKUP_DIR/controller_data/" 2>/dev/null || true
+    cp -f "$SECRETS_DIR/"* "$BACKUP_DIR/secrets/" 2>/dev/null || true
+    [ -f "$CONFIG_DIR/node.conf" ] && cp -f "$CONFIG_DIR/node.conf" "$BACKUP_DIR/node.conf" 2>/dev/null || true
+fi
+
 NODE_API_PID_FILE="$RUNTIME_DIR/node-api.pid"
 NODE_WORKER_PID_FILE="$RUNTIME_DIR/node-worker.pid"
 CLOUDFLARED_PID_FILE="$RUNTIME_DIR/cloudflared.pid"

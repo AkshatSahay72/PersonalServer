@@ -1339,9 +1339,35 @@ class HAManager:
                 ("onboarding_codes", p.onboarding_codes_file, p.backup_onboarding_codes_file),
                 ("voters", getattr(p, "voters_file", p.data_dir / "voters.json"), getattr(p, "backup_voters_file", p.data_dir / "voters.json.bak")),
             ]
+            protected_keys = {
+                "jobs": "jobs",
+                "apps": "applications",
+                "workflows": "workflows",
+                "shares": "shares",
+                "artifacts": "artifacts",
+                "onboarding_codes": "codes",
+            }
             for key, target_path, backup_path in stores_to_sync:
                 if key in payload and payload[key] is not None:
-                    atomic_save_json(target_path, backup_path, payload[key], bump_ha=False)
+                    incoming = payload[key]
+                    if key in protected_keys and target_path.exists():
+                        inner_k = protected_keys[key]
+                        incoming_items = incoming.get(inner_k, {}) if isinstance(incoming, dict) else {}
+                        if not incoming_items:
+                            try:
+                                with open(target_path, "r", encoding="utf-8") as lf:
+                                    local_data = json.load(lf)
+                                local_items = local_data.get(inner_k, {}) if isinstance(local_data, dict) else {}
+                                if local_items:
+                                    controller_logger.warning(
+                                        "HA_SYNC_PROTECTED",
+                                        "Skipped overwriting non-empty local %s (%d items) with empty snapshot from %s",
+                                        key, len(local_items), leader_url
+                                    )
+                                    continue
+                            except Exception:
+                                pass
+                    atomic_save_json(target_path, backup_path, incoming, bump_ha=False)
 
             self.state_version = remote_version
             self.last_sync_timestamp = get_current_iso_timestamp()

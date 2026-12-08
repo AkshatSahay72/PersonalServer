@@ -1159,9 +1159,17 @@ class NodeAPIHandler(BaseHTTPRequestHandler):
         if body_bytes is not None:
             headers["Content-Length"] = str(len(body_bytes))
 
-        # Authenticate to the remote storage worker using controller node identity.
-        # User authorization was already verified by the gateway/controller check_auth().
-        node_token = get_controller_auth_token()
+        # Authenticate to the remote storage worker using shared cluster enrollment token first
+        # (per-node registration.json auth_token is rejected by other nodes with 401).
+        node_token = ""
+        enrollment_file = SECRETS_DIR / "enrollment.token"
+        if enrollment_file.exists():
+            try:
+                node_token = enrollment_file.read_text(encoding="utf-8").strip()
+            except Exception:
+                pass
+        if not node_token:
+            node_token = get_controller_auth_token()
         if node_token:
             headers["Authorization"] = f"Bearer {node_token}"
         elif self.headers.get("Authorization"):
