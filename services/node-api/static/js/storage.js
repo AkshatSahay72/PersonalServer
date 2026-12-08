@@ -1365,10 +1365,33 @@ window.openPreviewModal = async function(itemRelPath) {
     } else if (videoExts.includes(ext)) {
       if (loadingEl) loadingEl.style.display = "none";
       contentEl.innerHTML = `
-        <div class="preview-media-wrap">
-          <video controls autoplay src="${previewUrl}" class="preview-video"></video>
+        <div class="preview-media-wrap" style="flex-direction: column; gap: 8px; width: 100%;">
+          <div id="preview-video-codec-notice" class="mono" style="display: none; font-size: 11px; padding: 6px 10px; border-radius: 4px; background: rgba(210, 153, 34, 0.14); border: 1px solid rgba(210, 153, 34, 0.45); color: #e3b341;"></div>
+          <video id="storage-preview-video" controls autoplay playsinline preload="metadata" src="${previewUrl}" class="preview-video"></video>
         </div>
       `;
+      const vidEl = document.getElementById("storage-preview-video");
+      const noticeEl = document.getElementById("preview-video-codec-notice");
+      if (vidEl) {
+        vidEl.addEventListener("loadedmetadata", async () => {
+          if (vidEl.videoWidth === 0 && !vidEl.dataset.triedTranscode) {
+            vidEl.dataset.triedTranscode = "1";
+            const transcodeUrl = `${previewUrl}${previewUrl.includes("?") ? "&" : "?"}transcode=1`;
+            try {
+              const probe = await fetch(transcodeUrl, { method: "GET", headers: { Range: "bytes=0-1" } });
+              if (probe.ok) {
+                if (probe.body) probe.body.cancel().catch(() => {});
+                vidEl.src = transcodeUrl;
+                return;
+              }
+            } catch (_) {}
+            if (noticeEl) {
+              noticeEl.textContent = "Browser cannot decode this video codec (e.g. HEVC/H.265) natively — playing audio track. Download the file or install ffmpeg on the node for live H.264 streaming.";
+              noticeEl.style.display = "block";
+            }
+          }
+        });
+      }
     } else {
       // Unsupported file format
       if (loadingEl) loadingEl.style.display = "none";

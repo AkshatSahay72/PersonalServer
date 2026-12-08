@@ -40,13 +40,62 @@ from controller.stores.shares_store import (
 class StorageMixin:
     """OOP mixin providing storage, chunked upload, and share route handlers."""
 
-    def serve_storage_file_inline(self, target_file: Path, filename: str = None, is_preview: bool = False):
+    def serve_storage_file_inline(self, target_file: Path, filename: str = None, is_preview: bool = False, transcode: bool = False):
         """
         Safely streams a storage file with inline Content-Disposition, strict MIME typing,
+        optional ffmpeg H.264/AAC fragmented-MP4 live transcoding (?transcode=1),
         and sandbox Content-Security-Policy for untrusted markup (HTML, SVG, XML).
         """
         if not target_file.exists() or not target_file.is_file():
             self.send_json(404, {"error": "File not found", "status": 404})
+            return
+
+        if transcode:
+            import shutil
+            import subprocess
+            ffmpeg_bin = shutil.which("ffmpeg")
+            if not ffmpeg_bin:
+                self.send_json(501, {"error": "ffmpeg_not_installed", "message": "ffmpeg is not installed on this node for live transcoding."})
+                return
+            cmd = [
+                ffmpeg_bin,
+                "-hide_banner", "-loglevel", "error",
+                "-i", str(target_file),
+                "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency",
+                "-pix_fmt", "yuv420p", "-vf", "scale='min(1280,iw)':-2",
+                "-c:a", "aac", "-ac", "2",
+                "-f", "mp4",
+                "-movflags", "frag_keyframe+empty_moov+default_base_moof",
+                "pipe:1",
+            ]
+            proc = None
+            try:
+                proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                self.send_response(200)
+                self.send_header("Content-Type", "video/mp4")
+                self.send_header("Content-Disposition", f'inline; filename="{filename or target_file.name}"')
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                self.close_connection = True
+                while True:
+                    chunk = proc.stdout.read(65536)
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError, socket.timeout):
+                self.close_connection = True
+            finally:
+                if proc and proc.poll() is None:
+                    try:
+                        proc.terminate()
+                        proc.wait(timeout=2)
+                    except Exception:
+                        try:
+                            proc.kill()
+                        except Exception:
+                            pass
             return
 
         st = target_file.stat()
@@ -429,7 +478,7 @@ class StorageMixin:
                     if as_download:
                         self.serve_storage_file_download(target_file)
                     else:
-                        self.serve_storage_file_inline(target_file)
+                        self.serve_storage_file_inline(target_file, transcode=(query.get("transcode", ["0"])[0] == "1"))
                     return True
 
                 # Action 3: Root share URL: GET /share/<share_id>
@@ -475,7 +524,7 @@ class StorageMixin:
                         if not target_file.exists() or not target_file.is_file():
                             self.send_json(404, {"error": "Shared file not found", "status": 404})
                             return True
-                        self.serve_storage_file_inline(target_file)
+                        self.serve_storage_file_inline(target_file, transcode=(query.get("transcode", ["0"])[0] == "1"))
                         return True
 
                 self.send_json(404, {"error": "Invalid share action", "status": 404})
@@ -991,7 +1040,7 @@ class StorageMixin:
                 self.send_json(401, {"error": "Unauthorized", "status": 401})
                 return True
 
-            self.serve_storage_file_inline(target_file, is_preview=True)
+            self.serve_storage_file_inline(target_file, is_preview=True, transcode=(query.get("transcode", ["0"])[0] == "1"))
             return True
 
         # 6c. Stable Path-Based Storage File Route: GET /storage/<path>

@@ -720,14 +720,53 @@
         stage.innerHTML = "";
         stage.appendChild(img);
       } else if (kind === "video") {
+        const wrap = document.createElement("div");
+        wrap.style.display = "flex";
+        wrap.style.flexDirection = "column";
+        wrap.style.gap = "8px";
+        wrap.style.width = "100%";
+        wrap.style.alignItems = "center";
+
+        const notice = document.createElement("div");
+        notice.className = "mono";
+        notice.style.display = "none";
+        notice.style.fontSize = "11px";
+        notice.style.padding = "6px 10px";
+        notice.style.borderRadius = "4px";
+        notice.style.background = "rgba(210, 153, 34, 0.14)";
+        notice.style.border = "1px solid rgba(210, 153, 34, 0.45)";
+        notice.style.color = "#e3b341";
+
         const vid = document.createElement("video");
         vid.src = fileUrl;
         vid.controls = true;
         vid.autoplay = true;
-        vid.style.maxWidth = "100%";
+        vid.playsInline = true;
+        vid.preload = "metadata";
+        vid.style.width = "100%";
         vid.style.maxHeight = "76vh";
+        vid.style.background = "#000";
+        vid.style.borderRadius = "4px";
+        vid.addEventListener("loadedmetadata", async () => {
+          if (vid.videoWidth === 0 && !vid.dataset.triedTranscode) {
+            vid.dataset.triedTranscode = "1";
+            const transcodeUrl = `${fileUrl}${fileUrl.includes("?") ? "&" : "?"}transcode=1`;
+            try {
+              const probe = await fetch(transcodeUrl, { method: "GET", headers: { Range: "bytes=0-1" } });
+              if (probe.ok) {
+                if (probe.body) probe.body.cancel().catch(() => {});
+                vid.src = transcodeUrl;
+                return;
+              }
+            } catch (_) {}
+            notice.textContent = "Browser cannot decode this video codec (e.g. HEVC/H.265) natively — playing audio track. Download the file or install ffmpeg on the node for live H.264 streaming.";
+            notice.style.display = "block";
+          }
+        });
+        wrap.appendChild(notice);
+        wrap.appendChild(vid);
         stage.innerHTML = "";
-        stage.appendChild(vid);
+        stage.appendChild(wrap);
       } else if (kind === "audio") {
         const aud = document.createElement("audio");
         aud.src = fileUrl;
