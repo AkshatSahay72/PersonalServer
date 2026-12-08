@@ -3487,37 +3487,10 @@ async function handleDroppedEntries(dataTransferItems) {
   }
 }
 
-// Upload file(s) helper
+// Upload file(s) helper (routes through unified chunked upload queue with 90 MB batching)
 async function uploadFiles(fileList) {
   if (!fileList || fileList.length === 0) return;
-
-  let nodeObj = cachedStorageNodes.find(n => n.name === selectedStorageNode || n.node_id === selectedStorageNode);
-  const isLocal = !nodeObj || nodeObj.is_local;
-  const uploadUrl = isLocal
-    ? `/storage/upload?path=${encodeURIComponent(currentPath)}`
-    : `/storage/upload?node=${encodeURIComponent(selectedStorageNode)}&path=${encodeURIComponent(currentPath)}`;
-
-  for (let i = 0; i < fileList.length; i++) {
-    const file = fileList[i];
-    const formData = new FormData();
-    formData.append("file", file);
-
-    try {
-      const res = await fetch(uploadUrl, {
-        method: "POST",
-        body: formData
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || res.statusText);
-      }
-    } catch (err) {
-      showCustomAlert({ title: "Upload Failed", message: `Upload failed for "${file.name}": ${err.message}`, isError: true });
-      break;
-    }
-  }
-
-  loadStorage(currentPath, selectedStorageNode, false);
+  await window.handleFolderUpload(fileList, false);
 }
 
 // Folder Upload State and Orchestration
@@ -3616,104 +3589,134 @@ window.retryFailedUploads = async function(overwrite = false) {
   await executeFolderUploadQueue(overwrite);
 };
 
+const UPLOAD_CHUNK_SIZE = 90 * 1024 * 1024; // 90 MB per batch to stay under Cloudflare 100 MB limit
+
 async function executeFolderUploadQueue(overwrite = false) {
   const uploadBtn = document.getElementById("upload-file-btn");
   const folderBtn = document.getElementById("upload-folder-btn");
   if (uploadBtn) uploadBtn.disabled = true;
   if (folderBtn) folderBtn.disabled = true;
 
-  const nodeObj = cachedStorageNodes.find(n => n.name === folderUploadState.targetNode || n.node_id === folderUploadState.targetNode);
-  const isLocal = !nodeObj || nodeObj.is_local;
-  const conflictMode = overwrite ? "overwrite" : "fail";
-  const files = folderUploadState.files;
-  const totalFiles = files.length;
+  try {
+    const nodesList = Array.isArray(cachedStorageNodes) ? cachedStorageNodes : [];
+    const nodeObj = nodesList.find(n => n.name === folderUploadState.targetNode || n.node_id === folderUploadState.targetNode);
+    const isLocal = !nodeObj || nodeObj.is_local;
+    const conflictMode = overwrite ? "overwrite" : "fail";
+    const files = folderUploadState.files || [];
+    const totalFiles = files.length;
 
-  for (let i = 0; i < totalFiles; i++) {
-    if (folderUploadState.cancelled) break;
+    for (let i = 0; i < totalFiles; i++) {
+      if (folderUploadState.cancelled) break;
 
-    const file = files[i];
-    const relPath = file.webkitRelativePath || file.name;
+      const file = files[i];
+      const relPath = file.webkitRelativePath || file.name;
+      const totalChunks = file.size > UPLOAD_CHUNK_SIZE ? Math.ceil(file.size / UPLOAD_CHUNK_SIZE) : 1;
+      const uploadId = totalChunks > 1 ? `${Date.now()}_${Math.random().toString(36).slice(2, 10)}` : "";
 
-    // Update progress UI
-    const pct = folderUploadState.totalBytes > 0
-      ? Math.round((folderUploadState.completedBytes / folderUploadState.totalBytes) * 100)
-      : Math.round((i / totalFiles) * 100);
+      let fileFailed = false;
+      for (let chunkIdx = 0; chunkIdx < totalChunks; chunkIdx++) {
+        if (folderUploadState.cancelled) break;
 
-    const progStatus = document.getElementById("upload-progress-status");
-    const progPct = document.getElementById("upload-progress-pct");
-    const progBar = document.getElementById("upload-progress-bar");
-    const currFile = document.getElementById("upload-current-file");
-    const statsDetail = document.getElementById("upload-stats-detail");
+        const start = chunkIdx * UPLOAD_CHUNK_SIZE;
+        const end = Math.min(file.size, start + UPLOAD_CHUNK_SIZE);
+        const chunkBlob = totalChunks > 1 ? file.slice(start, end) : file;
 
-    if (progStatus) progStatus.textContent = `Uploading file ${i + 1} of ${totalFiles}...`;
-    if (progPct) progPct.textContent = `${pct}%`;
-    if (progBar) progBar.style.width = `${pct}%`;
-    if (currFile) currFile.textContent = relPath;
-    if (statsDetail) {
-      statsDetail.textContent = `${folderUploadState.completedCount} / ${totalFiles} completed (${formatBytes(folderUploadState.completedBytes)} / ${formatBytes(folderUploadState.totalBytes)})`;
-    }
+        const pct = folderUploadState.totalBytes > 0
+          ? Math.round((folderUploadState.completedBytes / folderUploadState.totalBytes) * 100)
+          : Math.round((i / Math.max(1, totalFiles)) * 100);
 
-    folderUploadState.abortController = new AbortController();
-    const formData = new FormData();
-    formData.append("file", file);
+        const progStatus = document.getElementById("upload-progress-status");
+        const progPct = document.getElementById("upload-progress-pct");
+        const progBar = document.getElementById("upload-progress-bar");
+        const currFile = document.getElementById("upload-current-file");
+        const statsDetail = document.getElementById("upload-stats-detail");
 
-    const uploadUrl = (isLocal ? '/storage/upload' : '/storage/upload') +
-      `?path=${encodeURIComponent(folderUploadState.targetPath)}` +
-      `&relative_path=${encodeURIComponent(relPath)}` +
-      (isLocal ? '' : `&node=${encodeURIComponent(folderUploadState.targetNode)}`) +
-      `&conflict=${conflictMode}`;
+        if (progStatus) {
+          progStatus.textContent = totalChunks > 1
+            ? `Uploading file ${i + 1} of ${totalFiles} (batch ${chunkIdx + 1}/${totalChunks}, 90 MB max)...`
+            : `Uploading file ${i + 1} of ${totalFiles}...`;
+        }
+        if (progPct) progPct.textContent = `${pct}%`;
+        if (progBar) progBar.style.width = `${pct}%`;
+        if (currFile) currFile.textContent = relPath;
+        if (statsDetail) {
+          statsDetail.textContent = `${folderUploadState.completedCount} / ${totalFiles} completed (${formatBytes(folderUploadState.completedBytes)} / ${formatBytes(folderUploadState.totalBytes)})`;
+        }
 
-    try {
-      const res = await fetch(uploadUrl, {
-        method: "POST",
-        body: formData,
-        signal: folderUploadState.abortController.signal
-      });
+        folderUploadState.abortController = new AbortController();
+        const formData = new FormData();
+        formData.append("file", chunkBlob, file.name);
 
-      if (res.status === 409) {
-        const errJson = await res.json().catch(() => ({}));
-        folderUploadState.failedQueue.push({
-          file,
-          relPath,
-          error: "File already exists",
-          isConflict: true
-        });
-      } else if (!res.ok) {
-        const errJson = await res.json().catch(() => ({}));
-        folderUploadState.failedQueue.push({
-          file,
-          relPath,
-          error: errJson.error || res.statusText || `HTTP ${res.status}`,
-          isConflict: false
-        });
-      } else {
+        let uploadUrl = `/storage/upload?path=${encodeURIComponent(folderUploadState.targetPath)}` +
+          `&relative_path=${encodeURIComponent(relPath)}` +
+          (isLocal ? '' : `&node=${encodeURIComponent(folderUploadState.targetNode)}`) +
+          `&conflict=${conflictMode}`;
+        if (totalChunks > 1) {
+          uploadUrl += `&upload_id=${encodeURIComponent(uploadId)}&chunk_index=${chunkIdx}&total_chunks=${totalChunks}`;
+        }
+
+        try {
+          const res = await fetch(uploadUrl, {
+            method: "POST",
+            body: formData,
+            signal: folderUploadState.abortController.signal
+          });
+
+          if (res.status === 409) {
+            folderUploadState.failedQueue.push({
+              file,
+              relPath,
+              error: "File already exists",
+              isConflict: true
+            });
+            fileFailed = true;
+            break;
+          } else if (!res.ok) {
+            const errJson = await res.json().catch(() => ({}));
+            folderUploadState.failedQueue.push({
+              file,
+              relPath,
+              error: errJson.error || res.statusText || `HTTP ${res.status}`,
+              isConflict: false
+            });
+            fileFailed = true;
+            break;
+          } else {
+            folderUploadState.completedBytes += (end - start);
+          }
+        } catch (err) {
+          if (err.name === "AbortError" || folderUploadState.cancelled) {
+            folderUploadState.failedQueue.push({
+              file,
+              relPath,
+              error: "Upload cancelled by user",
+              isConflict: false
+            });
+            fileFailed = true;
+            break;
+          } else {
+            folderUploadState.failedQueue.push({
+              file,
+              relPath,
+              error: err.message || "Network error",
+              isConflict: false
+            });
+            fileFailed = true;
+            break;
+          }
+        }
+      }
+
+      if (!fileFailed && !folderUploadState.cancelled) {
         folderUploadState.completedCount++;
-        folderUploadState.completedBytes += file.size;
-      }
-    } catch (err) {
-      if (err.name === "AbortError" || folderUploadState.cancelled) {
-        folderUploadState.failedQueue.push({
-          file,
-          relPath,
-          error: "Upload cancelled by user",
-          isConflict: false
-        });
-        break;
-      } else {
-        folderUploadState.failedQueue.push({
-          file,
-          relPath,
-          error: err.message || "Network error",
-          isConflict: false
-        });
       }
     }
+  } finally {
+    // Restore toolbar buttons
+    if (uploadBtn) uploadBtn.disabled = false;
+    if (folderBtn) folderBtn.disabled = false;
+    folderUploadState.active = false;
   }
-
-  // Restore toolbar buttons
-  if (uploadBtn) uploadBtn.disabled = false;
-  if (folderBtn) folderBtn.disabled = false;
-  folderUploadState.active = false;
 
   // Render Completion Summary
   const progContainer = document.getElementById("upload-progress-container");

@@ -1177,7 +1177,7 @@ class NodeAPIHandler(BaseHTTPRequestHandler):
         elif self.headers.get("X-Auth-Token"):
             headers["X-Auth-Token"] = self.headers.get("X-Auth-Token")
 
-        timeout_sec = 60 if subpath in ("/storage/download", "/storage/upload") else 20
+        timeout_sec = 300 if subpath in ("/storage/download", "/storage/upload") else 20
         req = urllib.request.Request(target_url, data=body_bytes, headers=headers, method=method)
         try:
             with urllib.request.urlopen(req, timeout=timeout_sec) as response:
@@ -2954,8 +2954,21 @@ document.getElementById('cmd-box').textContent = code
                                 self.send_json(403, {"error": "Access Denied: Path escapes upload root"})
                                 return
 
-                            # Conflict resolution
-                            if dest_path.exists():
+                            raw_upload_id = query.get("upload_id", [""])[0]
+                            safe_upload_id = re.sub(r'[^a-zA-Z0-9_-]', '', raw_upload_id)
+                            try:
+                                chunk_index = int(query.get("chunk_index", ["0"])[0])
+                                total_chunks = int(query.get("total_chunks", ["1"])[0])
+                            except ValueError:
+                                self.send_json(400, {"error": "Invalid chunk_index or total_chunks"})
+                                return
+                            is_chunked = bool(safe_upload_id and total_chunks > 1)
+                            if is_chunked and (chunk_index < 0 or chunk_index >= total_chunks):
+                                self.send_json(400, {"error": "chunk_index out of range"})
+                                return
+
+                            # Conflict resolution (check before writing, or on chunk 0 for chunked uploads)
+                            if dest_path.exists() and (not is_chunked or chunk_index == 0):
                                 rel_display = str(dest_path.relative_to(target_dir)).replace("\\", "/")
                                 if conflict == "fail":
                                     self.send_json(409, {
@@ -2977,19 +2990,46 @@ document.getElementById('cmd-box').textContent = code
 
                             dest_parent = dest_path.parent
                             dest_parent.mkdir(parents=True, exist_ok=True)
-                            tmp_path = dest_parent / f".tmp_{dest_path.name}_{secrets.token_hex(4)}"
 
-                            try:
-                                with open(tmp_path, "wb") as f:
-                                    f.write(file_data)
-                                os.replace(tmp_path, dest_path)
-                            except Exception:
-                                if tmp_path.exists():
-                                    try:
-                                        tmp_path.unlink()
-                                    except Exception:
-                                        pass
-                                raise
+                            if is_chunked:
+                                part_path = dest_parent / f".part_{dest_path.name}_{safe_upload_id}"
+                                if chunk_index == 0:
+                                    with open(part_path, "wb") as f:
+                                        f.write(file_data)
+                                else:
+                                    if not part_path.exists():
+                                        self.send_json(400, {"error": "Missing initial upload chunk for upload_id"})
+                                        return
+                                    with open(part_path, "ab") as f:
+                                        f.write(file_data)
+
+                                if chunk_index < total_chunks - 1:
+                                    self.send_json(200, {
+                                        "status": "chunk_uploaded",
+                                        "upload_id": safe_upload_id,
+                                        "chunk_index": chunk_index,
+                                        "total_chunks": total_chunks,
+                                        "size_bytes": len(file_data)
+                                    })
+                                    return
+
+                                os.replace(part_path, dest_path)
+                                final_size = dest_path.stat().st_size if dest_path.exists() else len(file_data)
+                            else:
+                                tmp_path = dest_parent / f".tmp_{dest_path.name}_{secrets.token_hex(4)}"
+
+                                try:
+                                    with open(tmp_path, "wb") as f:
+                                        f.write(file_data)
+                                    os.replace(tmp_path, dest_path)
+                                except Exception:
+                                    if tmp_path.exists():
+                                        try:
+                                            tmp_path.unlink()
+                                        except Exception:
+                                            pass
+                                    raise
+                                final_size = len(file_data)
 
                             rel_display = str(dest_path.relative_to(target_dir)).replace("\\", "/")
                             saved_files.append({
@@ -2997,7 +3037,7 @@ document.getElementById('cmd-box').textContent = code
                                 "file": rel_display,
                                 "path": str(dest_path.relative_to(STORAGE_ROOT)).replace("\\", "/"),
                                 "status": "uploaded",
-                                "size_bytes": len(file_data)
+                                "size_bytes": final_size
                             })
 
                 if not saved_files:
