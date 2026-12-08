@@ -41,7 +41,7 @@ node_api_mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(node_api_mod)
 NodeAPIHandler = node_api_mod.NodeAPIHandler
 
-from config.platform_config import ControllerPaths
+from config.platform_config import ControllerPaths, get_controller_paths
 from controller.stores.shares_store import (
     load_shares_db,
     save_shares_db,
@@ -129,6 +129,7 @@ class TestStorageSharing(unittest.TestCase):
 
         self._orig_env_data_dir = os.environ.get("PERSONALSERVER_DATA_DIR")
         os.environ["PERSONALSERVER_DATA_DIR"] = str(self.data_dir)
+        get_controller_paths(force_reload=True)
 
         # Start NodeAPI test server on loopback with ThreadingHTTPServer
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), NodeAPIHandler)
@@ -149,6 +150,7 @@ class TestStorageSharing(unittest.TestCase):
             os.environ["PERSONALSERVER_DATA_DIR"] = self._orig_env_data_dir
         else:
             os.environ.pop("PERSONALSERVER_DATA_DIR", None)
+        get_controller_paths(force_reload=True)
 
         node_api_mod.STORAGE_ROOT = self._orig_storage_root
         node_api_mod.AUTH_TOKEN_FILE = self._orig_auth_token_file
@@ -1210,6 +1212,119 @@ class TestStorageSharing(unittest.TestCase):
         for url, method, data in private_endpoints:
             status, _, _, _ = http_request(url, method=method, data=data, headers=unauth_header)
             self.assertEqual(status, 401, f"Private endpoint {method} {url} must return 401")
+
+    def test_31_preview_etag_range_and_caching(self):
+        """Verify inline preview supports ETag/304, HTTP Range 206, and private cache headers."""
+        s, res, _, _ = http_request(
+            f"{self.base_url}/storage/share",
+            method="POST",
+            data={"path": "document.txt"},
+            headers=self.auth_headers(),
+        )
+        self.assertEqual(s, 200)
+        share_id = res["share_id"]
+
+        # 1. Initial GET returns 200 with ETag, Accept-Ranges, Cache-Control
+        st1, _, b1, h1 = http_request(f"{self.base_url}/share/{share_id}/file")
+        self.assertEqual(st1, 200)
+        self.assertEqual(b1, b"Hello PersonalServer Storage!")
+        etag = h1.get("ETag")
+        self.assertTrue(etag)
+        self.assertEqual(h1.get("Accept-Ranges"), "bytes")
+        self.assertIn("max-age=300", h1.get("Cache-Control", ""))
+
+        # 2. Conditional GET with If-None-Match returns 304 Not Modified
+        st304, _, _, _ = http_request(
+            f"{self.base_url}/share/{share_id}/file",
+            headers={"If-None-Match": etag},
+        )
+        self.assertEqual(st304, 304)
+
+        # 3. Range GET returns 206 Partial Content
+        st206, _, b206, h206 = http_request(
+            f"{self.base_url}/share/{share_id}/file",
+            headers={"Range": "bytes=0-4"},
+        )
+        self.assertEqual(st206, 206)
+        self.assertEqual(b206, b"Hello")
+        self.assertTrue(h206.get("Content-Range", "").startswith("bytes 0-4/"))
+
+    def test_32_collaborative_folder_upload_permission(self):
+        """Verify allow_upload gates public folder uploads & mkdir strictly inside shared folder."""
+        # 1. Default folder share has allow_upload=False -> upload/mkdir rejected with 403
+        st, res, _, _ = http_request(
+            f"{self.base_url}/storage/share",
+            method="POST",
+            data={"path": "nested_folder", "is_dir": True, "allow_upload": False},
+            headers=self.auth_headers(),
+        )
+        self.assertEqual(st, 200)
+        self.assertFalse(res.get("allow_upload"))
+        share_id = res["share_id"]
+
+        st_mk_denied, _, _, _ = http_request(
+            f"{self.base_url}/share/{share_id}/mkdir",
+            method="POST",
+            data={"name": "BlockedSub", "subpath": ""},
+        )
+        self.assertEqual(st_mk_denied, 403)
+
+        # 2. Enable allow_upload=True on the folder share
+        st_up, res_up, _, _ = http_request(
+            f"{self.base_url}/storage/share",
+            method="POST",
+            data={"path": "nested_folder", "is_dir": True, "allow_upload": True},
+            headers=self.auth_headers(),
+        )
+        self.assertEqual(st_up, 200)
+        self.assertTrue(res_up.get("allow_upload"))
+        share_id = res_up["share_id"]
+
+        # 3. Public mkdir succeeds inside shared folder
+        st_mk_ok, _, _, _ = http_request(
+            f"{self.base_url}/share/{share_id}/mkdir",
+            method="POST",
+            data={"name": "GuestUploads", "subpath": ""},
+        )
+        self.assertEqual(st_mk_ok, 200)
+        self.assertTrue((self.sub_folder / "GuestUploads").is_dir())
+
+        # 4. Path traversal outside shared folder is blocked (400/403)
+        st_trav, _, _, _ = http_request(
+            f"{self.base_url}/share/{share_id}/mkdir",
+            method="POST",
+            data={"name": "EscapeDir", "subpath": "../../"},
+        )
+        self.assertIn(st_trav, (400, 403))
+
+        # 5. Public multipart upload succeeds into GuestUploads
+        boundary = "----ShareUploadBoundary99"
+        body = (
+            f"--{boundary}\r\n"
+            f'Content-Disposition: form-data; name="file"; filename="guest_note.txt"\r\n'
+            f"Content-Type: text/plain\r\n\r\n"
+            f"Uploaded by collaborator\r\n"
+            f"--{boundary}--\r\n"
+        ).encode("utf-8")
+        req = urllib.request.Request(
+            f"{self.base_url}/share/{share_id}/upload?subpath=GuestUploads",
+            data=body,
+            headers={
+                "Content-Type": f"multipart/form-data; boundary={boundary}",
+                "Content-Length": str(len(body)),
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+            up_data = json.loads(resp.read().decode("utf-8"))
+            self.assertEqual(up_data.get("status"), "uploaded")
+            self.assertIn("guest_note.txt", up_data.get("files", []))
+
+        self.assertEqual(
+            (self.sub_folder / "GuestUploads" / "guest_note.txt").read_text(encoding="utf-8"),
+            "Uploaded by collaborator",
+        )
 
 
 if __name__ == "__main__":

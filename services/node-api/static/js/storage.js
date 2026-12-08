@@ -1031,17 +1031,23 @@ window.openShareModal = async function(itemRelPath, isDir = false) {
     const nodeParam = cleanNode ? `&node=${encodeURIComponent(cleanNode)}` : "";
     const res = await apiFetch(`/storage/share?path=${encodeURIComponent(itemRelPath)}${nodeParam}`);
 
+    const uploadPermRow = document.getElementById("share-upload-perm-row");
+    const uploadToggle = document.getElementById("share-upload-toggle-input");
+    if (uploadPermRow) uploadPermRow.style.display = currentSharingIsDir ? "flex" : "none";
+
     if (res.shared && (res.share_url || res.url)) {
       if (toggleInput) toggleInput.checked = true;
       if (statusText) statusText.textContent = "ON";
       const canonicalUrl = res.share_url || res.url;
       if (urlInput) urlInput.value = canonicalUrl;
+      if (uploadToggle) uploadToggle.checked = !!res.allow_upload;
       if (linkSection) linkSection.style.display = "block";
       if (privateSection) privateSection.style.display = "none";
     } else {
       if (toggleInput) toggleInput.checked = false;
       if (statusText) statusText.textContent = "OFF";
       if (urlInput) urlInput.value = "";
+      if (uploadToggle) uploadToggle.checked = false;
       if (linkSection) linkSection.style.display = "none";
       if (privateSection) privateSection.style.display = "block";
     }
@@ -1088,13 +1094,17 @@ window.toggleFileSharing = async function(event) {
   try {
     const cleanNode = (selectedStorageNode && selectedStorageNode !== "auto") ? selectedStorageNode : "";
     if (isEnabling) {
+      const uploadToggle = document.getElementById("share-upload-toggle-input");
+      const uploadPermRow = document.getElementById("share-upload-perm-row");
+      const allowUpload = !!(currentSharingIsDir && uploadToggle && uploadToggle.checked);
       const res = await apiFetch("/storage/share", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           path: currentSharingPath,
           node: cleanNode,
-          is_dir: currentSharingIsDir
+          is_dir: currentSharingIsDir,
+          allow_upload: allowUpload
         })
       });
 
@@ -1103,6 +1113,7 @@ window.toggleFileSharing = async function(event) {
         throw new Error("Server did not return a canonical share URL");
       }
       if (urlInput) urlInput.value = canonicalUrl;
+      if (uploadPermRow) uploadPermRow.style.display = currentSharingIsDir ? "flex" : "none";
       if (linkSection) linkSection.style.display = "block";
       if (privateSection) privateSection.style.display = "none";
     } else {
@@ -1120,6 +1131,35 @@ window.toggleFileSharing = async function(event) {
     if (statusText) statusText.textContent = !isEnabling ? "ON" : "OFF";
     if (errorEl) {
       errorEl.textContent = err.message || "Action failed";
+      errorEl.style.display = "block";
+    }
+  }
+};
+
+window.toggleShareUploadPermission = async function(event) {
+  if (!currentSharingPath || !currentSharingIsDir) return;
+  const allowUpload = !!event.target.checked;
+  const urlInput = document.getElementById("share-url-input");
+  const errorEl = document.getElementById("share-modal-error");
+  try {
+    const cleanNode = (selectedStorageNode && selectedStorageNode !== "auto") ? selectedStorageNode : "";
+    const res = await apiFetch("/storage/share", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        path: currentSharingPath,
+        node: cleanNode,
+        is_dir: true,
+        allow_upload: allowUpload
+      })
+    });
+    if (urlInput && (res.share_url || res.url)) {
+      urlInput.value = res.share_url || res.url;
+    }
+  } catch (err) {
+    event.target.checked = !allowUpload;
+    if (errorEl) {
+      errorEl.textContent = err.message || "Failed updating upload permission";
       errorEl.style.display = "block";
     }
   }
@@ -1163,9 +1203,73 @@ window.copyShareUrl = async function() {
 // ==========================================
 
 let currentPreviewPath = null;
+let currentPreviewList = [];
+let currentPreviewIndex = -1;
+
+function _buildPreviewList() {
+  const items = Array.isArray(cachedStorageItems) ? cachedStorageItems : [];
+  return items
+    .filter(it => !it.is_dir)
+    .map(it => currentPath ? `${currentPath}/${it.name}` : it.name);
+}
+
+function _prefetchAdjacentImages(idx) {
+  const imgExts = new Set(["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico"]);
+  const cleanNode = (selectedStorageNode && selectedStorageNode !== "auto") ? selectedStorageNode : "";
+  const nodeParam = cleanNode ? `&node=${encodeURIComponent(cleanNode)}` : "";
+  [-1, 1].forEach(offset => {
+    const p = currentPreviewList[idx + offset];
+    if (!p) return;
+    const ext = (p.split(".").pop() || "").toLowerCase();
+    if (imgExts.has(ext)) {
+      const img = new Image();
+      img.src = `/storage/preview?path=${encodeURIComponent(p)}${nodeParam}`;
+    }
+  });
+}
+
+window.navigatePreview = function(delta) {
+  if (!currentPreviewList.length) return;
+  const nextIdx = currentPreviewIndex + delta;
+  if (nextIdx >= 0 && nextIdx < currentPreviewList.length) {
+    window.openPreviewModal(currentPreviewList[nextIdx]);
+  }
+};
+
+window.addEventListener("keydown", (e) => {
+  const backdrop = document.getElementById("storage-preview-modal-backdrop");
+  if (!backdrop || backdrop.style.display !== "flex") return;
+  if (e.key === "ArrowLeft") {
+    e.preventDefault();
+    window.navigatePreview(-1);
+  } else if (e.key === "ArrowRight") {
+    e.preventDefault();
+    window.navigatePreview(1);
+  }
+});
 
 window.openPreviewModal = async function(itemRelPath) {
   currentPreviewPath = itemRelPath;
+  currentPreviewList = _buildPreviewList();
+  currentPreviewIndex = currentPreviewList.indexOf(itemRelPath);
+
+  const prevBtn = document.getElementById("preview-prev-btn");
+  const nextBtn = document.getElementById("preview-next-btn");
+  const counterEl = document.getElementById("preview-nav-counter");
+  const hasMultiple = currentPreviewList.length > 1 && currentPreviewIndex !== -1;
+  if (prevBtn) {
+    prevBtn.style.display = hasMultiple ? "inline-flex" : "none";
+    prevBtn.disabled = currentPreviewIndex <= 0;
+  }
+  if (nextBtn) {
+    nextBtn.style.display = hasMultiple ? "inline-flex" : "none";
+    nextBtn.disabled = currentPreviewIndex >= currentPreviewList.length - 1;
+  }
+  if (counterEl) {
+    counterEl.style.display = hasMultiple ? "inline-block" : "none";
+    counterEl.textContent = `${currentPreviewIndex + 1} / ${currentPreviewList.length}`;
+  }
+  if (hasMultiple) _prefetchAdjacentImages(currentPreviewIndex);
   const fileName = itemRelPath.split("/").pop();
   const ext = (fileName.split(".").pop() || "").toLowerCase();
 

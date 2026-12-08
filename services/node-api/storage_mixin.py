@@ -49,9 +49,19 @@ class StorageMixin:
             self.send_json(404, {"error": "File not found", "status": 404})
             return
 
-        file_size = target_file.stat().st_size
+        st = target_file.stat()
+        file_size = st.st_size
+        etag = f'"{st.st_mtime_ns:x}-{file_size:x}"'
         fname = filename or target_file.name
         ext = target_file.suffix.lower()
+
+        if_none_match = (self.headers.get("If-None-Match") or "").strip() if self.headers else ""
+        if if_none_match and if_none_match == etag:
+            self.send_response(304)
+            self.send_header("ETag", etag)
+            self.send_header("Cache-Control", "private, max-age=300")
+            self.end_headers()
+            return
 
         # Security: Untrusted HTML/SVG must NEVER run as active same-origin scripts
         if ext in (".html", ".htm", ".svg", ".xhtml", ".xml"):
@@ -64,26 +74,61 @@ class StorageMixin:
             disposition = f'inline; filename="{fname}"'
             csp = None
 
-        self.send_response(200)
+        range_hdr = (self.headers.get("Range") or "").strip() if self.headers else ""
+        start_byte = 0
+        end_byte = file_size - 1
+        is_partial = False
+
+        if range_hdr.startswith("bytes=") and file_size > 0:
+            try:
+                spec = range_hdr[6:].split(",")[0].strip()
+                r_start, r_end = spec.split("-", 1)
+                if r_start == "" and r_end:
+                    suffix_len = int(r_end)
+                    start_byte = max(0, file_size - suffix_len)
+                    end_byte = file_size - 1
+                else:
+                    start_byte = int(r_start) if r_start else 0
+                    end_byte = int(r_end) if r_end else (file_size - 1)
+                if 0 <= start_byte <= end_byte < file_size:
+                    is_partial = True
+                else:
+                    self.send_response(416)
+                    self.send_header("Content-Range", f"bytes */{file_size}")
+                    self.end_headers()
+                    return
+            except Exception:
+                is_partial = False
+                start_byte = 0
+                end_byte = file_size - 1
+
+        content_len = (end_byte - start_byte + 1) if file_size > 0 else 0
+        self.send_response(206 if is_partial else 200)
         self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(file_size))
+        self.send_header("Content-Length", str(content_len))
+        self.send_header("Accept-Ranges", "bytes")
+        if is_partial:
+            self.send_header("Content-Range", f"bytes {start_byte}-{end_byte}/{file_size}")
         self.send_header("Content-Disposition", disposition)
+        self.send_header("ETag", etag)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "SAMEORIGIN")
-        self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
-        self.send_header("Pragma", "no-cache")
-        self.send_header("Expires", "0")
+        self.send_header("Cache-Control", "private, max-age=300")
         if csp:
             self.send_header("Content-Security-Policy", csp)
         self.end_headers()
 
         try:
             with open(target_file, "rb") as f:
-                while True:
-                    chunk = f.read(65536)
+                if start_byte > 0:
+                    f.seek(start_byte)
+                remaining = content_len
+                while remaining > 0:
+                    chunk = f.read(min(65536, remaining))
                     if not chunk:
                         break
                     self.wfile.write(chunk)
+                    remaining -= len(chunk)
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError, socket.timeout):
             self.close_connection = True
 
@@ -395,7 +440,7 @@ class StorageMixin:
                                 html_text = viewer_path.read_text(encoding="utf-8")
                                 injection = (
                                     f"<script>"
-                                    f"window.__SHARE_RECORD__ = {json.dumps({'share_id': share['share_id'], 'path': share_rel_path, 'folder_name': share.get('filename') or Path(share_rel_path).name})};"
+                                    f"window.__SHARE_RECORD__ = {json.dumps({'share_id': share['share_id'], 'path': share_rel_path, 'folder_name': share.get('filename') or Path(share_rel_path).name, 'allow_upload': bool(share.get('allow_upload', False))})};"
                                     f"</script>"
                                 )
                                 if "<head>" in html_text:
@@ -516,7 +561,7 @@ class StorageMixin:
                         html_text = viewer_path.read_text(encoding="utf-8")
                         injection = (
                             f"<script>"
-                            f"window.__SHARE_RECORD__ = {json.dumps({'share_id': active_share['share_id'], 'path': canonical_rel, 'folder_name': active_share.get('filename') or target_item.name})};"
+                            f"window.__SHARE_RECORD__ = {json.dumps({'share_id': active_share['share_id'], 'path': canonical_rel, 'folder_name': active_share.get('filename') or target_item.name, 'allow_upload': bool(active_share.get('allow_upload', False))})};"
                             f"</script>"
                         )
                         if "<head>" in html_text:
@@ -608,6 +653,7 @@ class StorageMixin:
                     "shared": True,
                     "share_id": active_share["share_id"],
                     "is_dir": is_dir,
+                    "allow_upload": bool(active_share.get("allow_upload", False)),
                     "url": share_url,
                     "share_url": share_url,
                     "path_url": share_url,
@@ -1018,6 +1064,182 @@ class StorageMixin:
         MAX_UPLOAD_BYTES = app_mod.MAX_UPLOAD_BYTES
         resolve_target_node_endpoint = app_mod.resolve_target_node_endpoint
         resolve_safe_storage_path = app_mod.resolve_safe_storage_path
+        if path.startswith("/share/"):
+            raw_share_sub = path[len("/share/"):].strip("/")
+            parts = raw_share_sub.split("/")
+            if len(parts) != 2 or parts[1] not in ("upload", "mkdir"):
+                self.send_json(404, {"error": "Share endpoint not found", "status": 404})
+                return True
+
+            share_id, action = parts[0], parts[1]
+            if not re.match(r'^[a-zA-Z0-9_-]{16,32}$', share_id):
+                self.send_json(404, {"error": "Share link not found", "status": 404})
+                return True
+
+            share = get_share_by_id(share_id)
+            if not share or share.get("revoked", False):
+                self.send_json(404, {"error": "This share link has been revoked or does not exist", "status": 404})
+                return True
+
+            is_dir_share = bool(share.get("is_dir") or share.get("item_type") == "folder")
+            if not is_dir_share or not share.get("allow_upload", False):
+                self.send_json(403, {"error": "Public upload is not enabled for this shared folder", "status": 403})
+                return True
+
+            target_node = share.get("node_id", "")
+            share_rel_path = share.get("path", "").replace("\\", "/").strip("/")
+            is_local, remote_endpoint = self._app().resolve_target_node_endpoint(target_node)
+            if remote_endpoint == "INVALID":
+                self.send_json(404, {"error": "Storage node for this share is not available", "status": 404})
+                return True
+
+            content_len = int(self.headers.get("Content-Length", 0))
+            if MAX_UPLOAD_BYTES is not None and content_len > MAX_UPLOAD_BYTES:
+                self.send_json(413, {"error": f"Upload exceeds maximum allowed size ({MAX_UPLOAD_BYTES // (1024*1024)} MB)"})
+                return True
+
+            if not is_local and remote_endpoint:
+                body_bytes = self.rfile.read(content_len) if content_len > 0 else None
+                self.proxy_to_remote_storage(remote_endpoint, "POST", f"/share/{share_id}/{action}", query, body_bytes)
+                return True
+
+            subpath = query.get("subpath", [""])[0].replace("\\", "/").strip("/")
+            if subpath:
+                try:
+                    subpath = sanitize_relative_path(subpath)
+                except ValueError as e:
+                    self.send_json(403, {"error": str(e)})
+                    return True
+                full_rel = f"{share_rel_path}/{subpath}" if share_rel_path else subpath
+            else:
+                full_rel = share_rel_path
+
+            try:
+                folder_base = resolve_safe_storage_path(share_rel_path)
+                target_dir = resolve_safe_storage_path(full_rel)
+                target_dir.resolve().relative_to(folder_base.resolve())
+            except ValueError:
+                self.send_json(403, {"error": "Access denied: Folder boundary violation"})
+                return True
+
+            if action == "mkdir":
+                body = self.read_json_body()
+                folder_name = (body or {}).get("name", "").strip()
+                if not folder_name:
+                    self.send_json(400, {"error": "Missing folder name"})
+                    return True
+                try:
+                    body_subpath = (body or {}).get("subpath", "")
+                    if body_subpath and not subpath:
+                        clean_sub = sanitize_relative_path(str(body_subpath).replace("\\", "/").strip("/"))
+                        mkdir_base = resolve_safe_storage_path(
+                            f"{share_rel_path}/{clean_sub}" if (share_rel_path and clean_sub) else (share_rel_path or clean_sub)
+                        )
+                        mkdir_base.resolve().relative_to(folder_base.resolve())
+                    else:
+                        mkdir_base = target_dir
+                    clean_folder = sanitize_relative_path(folder_name)
+                    if not clean_folder:
+                        raise ValueError("Invalid folder name")
+                    new_dir = (mkdir_base / clean_folder).resolve()
+                    new_dir.relative_to(folder_base.resolve())
+                    new_dir.mkdir(parents=True, exist_ok=True)
+                    self.send_json(200, {"status": "created", "name": new_dir.name})
+                except ValueError as e:
+                    self.send_json(403, {"error": str(e)})
+                except Exception as e:
+                    self.send_json(500, {"error": str(e)})
+                return True
+
+            # action == "upload" (multipart with 90 MB chunk support strictly confined to folder_base)
+            target_dir.mkdir(parents=True, exist_ok=True)
+            content_type = self.headers.get("Content-Type", "")
+            if "multipart/form-data" not in content_type:
+                self.send_json(400, {"error": "Expected multipart/form-data upload"})
+                return True
+
+            boundary = ""
+            for part in content_type.split(";"):
+                part = part.strip()
+                if part.startswith("boundary="):
+                    boundary = part[9:].strip('"')
+                    break
+            if not boundary:
+                self.send_json(400, {"error": "Missing boundary in multipart form data"})
+                return True
+
+            raw_data = self.rfile.read(content_len)
+            parts = raw_data.split(b"--" + boundary.encode("utf-8"))
+            saved_files = []
+            for part in parts:
+                if b"Content-Disposition" in part and b"filename=" in part:
+                    header_part, file_data = part.split(b"\r\n\r\n", 1)
+                    if file_data.endswith(b"\r\n"):
+                        file_data = file_data[:-2]
+                    elif file_data.endswith(b"\n"):
+                        file_data = file_data[:-1]
+
+                    match = re.search(rb'filename="?([^";\r\n]+)"?', header_part)
+                    if not match:
+                        continue
+                    raw_filename = match.group(1).decode("utf-8", errors="ignore").strip()
+                    rel_candidate = query.get("relative_path", [""])[0] or raw_filename
+                    try:
+                        clean_rel = sanitize_relative_path(rel_candidate)
+                        dest_path = (target_dir / clean_rel).resolve()
+                        dest_path.relative_to(folder_base.resolve())
+                    except ValueError:
+                        self.send_json(403, {"error": "Access Denied: Path escapes shared folder"})
+                        return True
+
+                    raw_upload_id = query.get("upload_id", [""])[0]
+                    safe_upload_id = re.sub(r'[^a-zA-Z0-9_-]', '', raw_upload_id)
+                    try:
+                        chunk_index = int(query.get("chunk_index", ["0"])[0])
+                        total_chunks = int(query.get("total_chunks", ["1"])[0])
+                    except ValueError:
+                        self.send_json(400, {"error": "Invalid chunk_index or total_chunks"})
+                        return True
+                    is_chunked = bool(safe_upload_id and total_chunks > 1)
+                    if is_chunked and (chunk_index < 0 or chunk_index >= total_chunks):
+                        self.send_json(400, {"error": "chunk_index out of range"})
+                        return True
+
+                    if dest_path.exists() and (not is_chunked or chunk_index == 0):
+                        dest_path = get_unique_conflict_path(dest_path)
+
+                    dest_path.parent.mkdir(parents=True, exist_ok=True)
+                    if is_chunked:
+                        part_path = dest_path.parent / f".part_{dest_path.name}_{safe_upload_id}"
+                        if chunk_index == 0:
+                            with open(part_path, "wb") as f:
+                                f.write(file_data)
+                        else:
+                            if not part_path.exists():
+                                self.send_json(400, {"error": "Missing initial upload chunk"})
+                                return True
+                            with open(part_path, "ab") as f:
+                                f.write(file_data)
+                        if chunk_index < total_chunks - 1:
+                            self.send_json(200, {"status": "chunk_uploaded", "chunk_index": chunk_index, "total_chunks": total_chunks})
+                            return True
+                        os.replace(part_path, dest_path)
+                        final_size = dest_path.stat().st_size if dest_path.exists() else len(file_data)
+                    else:
+                        tmp_path = dest_path.parent / f".tmp_{dest_path.name}_{secrets.token_hex(4)}"
+                        with open(tmp_path, "wb") as f:
+                            f.write(file_data)
+                        os.replace(tmp_path, dest_path)
+                        final_size = len(file_data)
+
+                    saved_files.append({"name": dest_path.name, "size_bytes": final_size, "status": "uploaded"})
+
+            if not saved_files:
+                self.send_json(400, {"error": "No valid file data found in upload request"})
+                return True
+            self.send_json(200, {"status": "uploaded", "files": [f["name"] for f in saved_files], "items": saved_files})
+            return True
+
         if path == "/storage/share":
             if not self.check_auth():
                 self.send_json(401, {"error": "Unauthorized"})
@@ -1060,7 +1282,8 @@ class StorageMixin:
                 is_dir = bool(body.get("is_dir", False))
                 filename = Path(req_path).name
 
-            share_record = create_share(target_node, req_path, filename, is_dir=is_dir)
+            allow_upload = bool(body.get("allow_upload", False))
+            share_record = create_share(target_node, req_path, filename, is_dir=is_dir, allow_upload=allow_upload)
             pub_base = self.get_public_base_url()
             clean_rel = str(target_file.relative_to(STORAGE_ROOT)).replace("\\", "/") if is_local else req_path.replace("\\", "/").strip("/")
             encoded_path = "/".join(urllib.parse.quote(seg) for seg in clean_rel.split("/"))
@@ -1071,6 +1294,7 @@ class StorageMixin:
                 "shared": True,
                 "share_id": share_record["share_id"],
                 "is_dir": is_dir,
+                "allow_upload": bool(share_record.get("allow_upload", False)),
                 "url": share_url,
                 "share_url": share_url,
                 "path_url": share_url,

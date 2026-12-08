@@ -86,7 +86,7 @@ def find_active_share(node_id: str, rel_path: str, paths: Optional[Any] = None) 
     return None
 
 
-def create_share(node_id: str, rel_path: str, filename: str = "", is_dir: bool = False, paths: Optional[Any] = None) -> Dict[str, Any]:
+def create_share(node_id: str, rel_path: str, filename: str = "", is_dir: bool = False, allow_upload: bool = False, paths: Optional[Any] = None) -> Dict[str, Any]:
     """
     Creates a new public share record with a cryptographically secure random token.
     Immediately revokes any existing active share for the same file/folder and node.
@@ -115,6 +115,7 @@ def create_share(node_id: str, rel_path: str, filename: str = "", is_dir: bool =
         while share_id in shares:
             share_id = secrets.token_urlsafe(16)
 
+        can_upload = bool(allow_upload and is_dir)
         record = {
             "share_id": share_id,
             "node_id": target_node,
@@ -122,10 +123,11 @@ def create_share(node_id: str, rel_path: str, filename: str = "", is_dir: bool =
             "filename": clean_filename,
             "is_dir": bool(is_dir),
             "item_type": item_type,
+            "allow_upload": can_upload,
             "created_at": get_current_iso_timestamp(),
             "revoked": False,
             "access": "link",
-            "permission": "view"
+            "permission": "upload" if can_upload else "view"
         }
 
         shares[share_id] = record

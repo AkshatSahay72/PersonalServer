@@ -1462,6 +1462,16 @@
               <input type="text" id="share-url-input" class="form-input mono" readonly style="font-size: 12px; flex: 1;" onclick="this.select()">
               <button type="button" class="btn btn-sm btn-primary" id="share-copy-btn" onclick="copyShareUrl()">Copy Link</button>
             </div>
+            <div id="share-upload-perm-row" style="display: none; padding: 10px 12px; margin-bottom: 10px; border: 1px solid var(--border-color); border-radius: var(--radius); background: rgba(255,255,255,0.02); justify-content: space-between; align-items: center;">
+              <div>
+                <label for="share-upload-toggle-input" style="font-size: 12px; font-weight: 600; display: block; cursor: pointer;">Allow Public Upload</label>
+                <span class="cell-muted" style="font-size: 11px;">Let link visitors upload files into this folder (max 90 MB batches).</span>
+              </div>
+              <label class="switch-toggle" style="margin: 0;">
+                <input type="checkbox" id="share-upload-toggle-input" onchange="toggleShareUploadPermission(event)">
+                <span class="toggle-slider"></span>
+              </label>
+            </div>
             <div class="cell-muted mono" style="font-size: 11px; line-height: 1.4;">
               Turning sharing OFF immediately revokes public access. Re-enabling sharing will generate a fresh URL.
             </div>
@@ -1493,6 +1503,9 @@
           <span class="badge badge-secondary mono" id="preview-modal-badge" style="font-size: 11px;">-</span>
         </div>
         <div style="display: flex; align-items: center; gap: 8px;">
+          <button type="button" class="btn btn-sm" id="preview-prev-btn" onclick="navigatePreview(-1)" title="Previous file (←)" style="display:none;">← Prev</button>
+          <span class="mono cell-muted" id="preview-nav-counter" style="font-size: 11px; display:none;">0 / 0</span>
+          <button type="button" class="btn btn-sm" id="preview-next-btn" onclick="navigatePreview(1)" title="Next file (→)" style="display:none;">Next →</button>
           <a id="preview-modal-open-btn" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-sm" title="Open file in a new browser tab">Open in New Tab ↗</a>
           <a id="preview-modal-download-btn" href="#" download class="btn btn-sm btn-secondary" title="Download file">Download</a>
           <button type="button" class="modal-close-btn" onclick="closePreviewModal()" title="Close (Esc)">✕</button>
