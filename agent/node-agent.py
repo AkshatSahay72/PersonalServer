@@ -1031,9 +1031,11 @@ def cmd_restart(args):
     return execute_script(RESTART_SCRIPT)
 
 
-def cmd_register(args):
-    controller_url = (args.controller or get_default_controller_url()).rstrip("/")
-    enrollment_token = get_enrollment_token(args.token)
+def cmd_register(args=None):
+    arg_controller = getattr(args, "controller", None) if args is not None else None
+    arg_token = getattr(args, "token", None) if args is not None else None
+    controller_url = (arg_controller or get_default_controller_url()).rstrip("/")
+    enrollment_token = get_enrollment_token(arg_token)
 
     if not enrollment_token:
         print("Error: Enrollment token required. Provide via --token or place in config/secrets/enrollment.token", file=sys.stderr)
@@ -1097,6 +1099,31 @@ def cmd_register(args):
         try:
             err_data = json.loads(e.read().decode("utf-8"))
             err_msg = err_data.get("error", "")
+            new_leader = err_data.get("leader_url")
+            if e.code == 503 and new_leader and new_leader.rstrip("/") != controller_url.rstrip("/"):
+                print(f"[HA REDIRECT] Standby controller redirected registration to active leader at {new_leader}. Retrying...", flush=True)
+                retry_req = urllib.request.Request(
+                    f"{new_leader.rstrip('/')}/register",
+                    data=payload,
+                    headers=req.headers,
+                    method="POST"
+                )
+                with urllib.request.urlopen(retry_req, timeout=5) as retry_resp:
+                    res_data = json.loads(retry_resp.read().decode("utf-8"))
+                    auth_token = res_data.get("auth_token", "")
+                    reg_time = res_data.get("registered_at", get_current_iso_timestamp())
+                    reg_state = {
+                        "registered": True,
+                        "controller_url": new_leader.rstrip("/"),
+                        "node_id": node_info.get("node_id"),
+                        "node_name": node_info.get("name"),
+                        "auth_token": auth_token,
+                        "registered_at": reg_time,
+                        "last_heartbeat": None
+                    }
+                    save_registration_state(reg_state)
+                    print("SUCCESS (via HA redirect)")
+                    return 0
         except Exception:
             pass
         print(f"Registration Error (HTTP {e.code}): {err_msg or e.reason}", file=sys.stderr)
@@ -1196,17 +1223,28 @@ def cmd_heartbeat(args=None):
             err_data = json.loads(e.read().decode("utf-8"))
             err_msg = err_data.get("error", "")
             new_leader = err_data.get("leader_url")
-            if e.code == 503 and new_leader and new_leader.rstrip("/") != controller_url.rstrip("/"):
+            if e.code == 404:
+                print(f"[AUTO-REGISTER] Node not registered on {controller_url}. Re-registering...", flush=True)
+                if cmd_register(argparse.Namespace(controller=controller_url, token=None)) == 0:
+                    return cmd_heartbeat(args)
+            elif e.code == 503 and new_leader and new_leader.rstrip("/") != controller_url.rstrip("/"):
                 print(f"[HA REDIRECT] Standby controller redirected to active leader at {new_leader}. Retrying heartbeat...", flush=True)
                 retry_endpoint = f"{new_leader.rstrip('/')}/heartbeat"
                 retry_req = urllib.request.Request(retry_endpoint, data=payload, headers=req.headers, method="POST")
-                with urllib.request.urlopen(retry_req, timeout=5) as retry_resp:
-                    res_data = json.loads(retry_resp.read().decode("utf-8"))
-                    reg_state["last_heartbeat"] = now
-                    reg_state["controller_url"] = new_leader.rstrip("/")
-                    save_registration_state(reg_state)
-                    print(f"Heartbeat acknowledged by active leader at {res_data.get('timestamp', now)}.")
-                    return 0
+                try:
+                    with urllib.request.urlopen(retry_req, timeout=5) as retry_resp:
+                        res_data = json.loads(retry_resp.read().decode("utf-8"))
+                        reg_state["last_heartbeat"] = now
+                        reg_state["controller_url"] = new_leader.rstrip("/")
+                        save_registration_state(reg_state)
+                        print(f"Heartbeat acknowledged by active leader at {res_data.get('timestamp', now)}.")
+                        return 0
+                except urllib.error.HTTPError as retry_e:
+                    if retry_e.code == 404:
+                        print(f"[AUTO-REGISTER] Node not registered on redirected leader {new_leader}. Re-registering...", flush=True)
+                        if cmd_register(argparse.Namespace(controller=new_leader.rstrip("/"), token=None)) == 0:
+                            return cmd_heartbeat(args)
+                    raise
         except Exception:
             pass
         print(f"Heartbeat Error (HTTP {e.code}): {err_msg or e.reason}", file=sys.stderr)

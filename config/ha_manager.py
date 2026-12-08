@@ -500,10 +500,14 @@ class HAManager:
         # exclusive lease ownership during partitions. To prevent dual-leader term collisions,
         # automatic uncoordinated promotion is disabled by default. Leadership transitions
         # must occur via controlled handover (POST /ha/handover) or explicit admin promotion.
-        self.auto_promotion_enabled: bool = (
-            auto_promotion_enabled if auto_promotion_enabled is not None
-            else (str(os.environ.get("PERSONALSERVER_HA_AUTO_PROMOTION", "1")).lower() in ("1", "true", "yes"))
-        )
+        env_auto_promo = os.environ.get("PERSONALSERVER_HA_AUTO_PROMOTION")
+        if auto_promotion_enabled is not None:
+            self.auto_promotion_enabled: bool = bool(auto_promotion_enabled)
+        elif env_auto_promo is not None:
+            self.auto_promotion_enabled: bool = str(env_auto_promo).lower() in ("1", "true", "yes")
+        else:
+            # Enable autonomous sole-survivor / all-reachable failover only when peers are validly configured
+            self.auto_promotion_enabled: bool = bool(self.peer_config_valid)
         self.authority_mechanism: str = "cooperative_lease_no_external_grant"
 
         # Concurrency & freshness guards (Phase 2):
@@ -865,6 +869,7 @@ class HAManager:
             "reason": reason
         }).encode("utf-8")
 
+        rejections = 0
         for voter in remote_voters:
             v_url = voter.get("url", "").rstrip("/")
             if not v_url:
@@ -888,15 +893,17 @@ class HAManager:
                             votes += 1
                             granted_by.append(v_id)
                             controller_logger.info("HA_VOTE_RECEIVED", "Received vote from %s (Total: %d/%d)", v_id, votes, target_quorum)
-                        elif data.get("term", 0) > new_term:
-                            higher_term = data["term"]
-                            controller_logger.warning("HA_ELECTION_ABORT", "Discovered higher term %d from %s. Aborting campaign.", higher_term, v_id)
-                            with self._lock:
-                                self.current_lease.term = higher_term
-                                self.current_lease.save_to_file(self.lease_file)
-                                self.state = HAState.STANDBY
-                                self._save_election_state(higher_term, None)
-                            return False
+                        else:
+                            rejections += 1
+                            if data.get("term", 0) > new_term:
+                                higher_term = data["term"]
+                                controller_logger.warning("HA_ELECTION_ABORT", "Discovered higher term %d from %s. Aborting campaign.", higher_term, v_id)
+                                with self._lock:
+                                    self.current_lease.term = higher_term
+                                    self.current_lease.save_to_file(self.lease_file)
+                                    self.state = HAState.STANDBY
+                                    self._save_election_state(higher_term, None)
+                                return False
             except Exception as e:
                 controller_logger.info("HA_VOTE_UNAVAILABLE", "Could not reach voter %s (%s): %s", v_id, v_url, e)
 
@@ -947,7 +954,7 @@ class HAManager:
 
                 self._broadcast_state_replication_async()
                 return True
-            elif self.auto_promotion_enabled and len(remote_voters) > 0 and votes == 1 and (not self.current_lease.is_valid() or self.missed_checks >= self.max_missed_checks):
+            elif self.auto_promotion_enabled and len(remote_voters) > 0 and votes >= 1 and rejections == 0 and (not self.current_lease.is_valid() or self.missed_checks >= self.max_missed_checks):
                 # Sole survivor promotion: all remote peers are dead and current leader lease expired
                 now = time.time()
                 self.current_lease = LeaderLease(
@@ -1206,7 +1213,7 @@ class HAManager:
                 json.dump(data, f, indent=2)
             controller_logger.info("HA_CONFIG_SYNC", "Updated config/controller.json -> %s", clean_url)
         except Exception as e:
-            controller_logger.debug("Failed updating controller.json: %s", e)
+            controller_logger.warning("HA_CONFIG_SYNC_ERROR", "Failed updating controller.json: %s", e)
 
     def _read_local_cloudflared_token(self) -> Optional[str]:
         """Reads local config/secrets/cloudflared.token if present."""
