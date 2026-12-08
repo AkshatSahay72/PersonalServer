@@ -2856,8 +2856,10 @@ document.getElementById('cmd-box').textContent = code
                 self.send_json(403, {"error": str(e)})
                 return
 
-            if not target_dir.exists() or not target_dir.is_dir():
-                self.send_json(400, {"error": "Upload target directory does not exist"})
+            if not target_dir.exists():
+                target_dir.mkdir(parents=True, exist_ok=True)
+            elif not target_dir.is_dir():
+                self.send_json(400, {"error": "Upload target path is not a directory"})
                 return
 
             if content_len > 0:

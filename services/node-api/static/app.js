@@ -3597,13 +3597,14 @@ async function executeFolderUploadQueue(overwrite = false) {
   if (uploadBtn) uploadBtn.disabled = true;
   if (folderBtn) folderBtn.disabled = true;
 
+  const files = Array.isArray(folderUploadState.files) ? folderUploadState.files : [];
+  const totalFiles = files.length;
+
   try {
     const nodesList = Array.isArray(cachedStorageNodes) ? cachedStorageNodes : [];
     const nodeObj = nodesList.find(n => n.name === folderUploadState.targetNode || n.node_id === folderUploadState.targetNode);
     const isLocal = !nodeObj || nodeObj.is_local;
     const conflictMode = overwrite ? "overwrite" : "fail";
-    const files = folderUploadState.files || [];
-    const totalFiles = files.length;
 
     for (let i = 0; i < totalFiles; i++) {
       if (folderUploadState.cancelled) break;

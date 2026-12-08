@@ -1600,6 +1600,11 @@
         <button type="button" class="btn btn-sm btn-danger" id="upload-cancel-btn" onclick="cancelFolderUpload()">Cancel</button>
         <button type="button" class="btn btn-sm btn-primary" id="upload-done-btn" onclick="closeFolderUploadModal()" style="display:none;">Done</button>
         <button type="button" class="btn btn-sm btn-warning" id="upload-retry-btn" onclick="retryFailedUploads(false)" style="display:none;">Retry Failed</button>
+        <button type="button" class="btn btn-sm btn-warning" id="upload-overwrite-retry-btn" onclick="retryFailedUploads(true)" style="display:none;">Overwrite Conflicts</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Manual Release Deployment & Build Progress Modal -->
   <div id="manual-deploy-modal-backdrop" class="modal-backdrop" style="display:none">
     <div class="modal-frame" style="max-width: 620px; width: 92%;" role="dialog" aria-modal="true" aria-labelledby="manual-deploy-modal-title">
@@ -1658,6 +1663,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=1.8.0"></script>
+  <script src="/static/app.js?v=1.8.1"></script>
 </body>
 </html>
