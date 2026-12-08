@@ -46,7 +46,7 @@ class HardwareMixin:
             cam_id = query.get("camera_id", ["0"])[0] or "0"
             target_fps = int(query.get("fps", [15])[0] or 15)
             enable_aud = query.get("audio", ["true"])[0].lower() in ("1", "true", "yes")
-            mgr.live_call.start_session(
+            start_res = mgr.live_call.start_session(
                 parameters={
                     "quality": preset_q,
                     "camera_id": cam_id,
@@ -55,8 +55,13 @@ class HardwareMixin:
                     "speaker_enabled": True,
                     "jpeg_quality": 60,
                 },
-                timeout_sec=300.0,
+                timeout_sec=86400.0,
             )
+            if not start_res.get("success") and start_res.get("error") != "SESSION_ALREADY_ACTIVE":
+                reason = start_res.get("message") or start_res.get("error") or "Failed to start live call"
+                ws.send_text(json.dumps({"type": "terminated", "reason": reason}))
+                ws.close()
+                return True
 
         audio_q = collections.deque(maxlen=40)
 
@@ -244,9 +249,8 @@ class HardwareMixin:
             if not self.check_auth():
                 self.send_json(401, {"error": "Unauthorized"})
                 return True
-            nonlocal_unused = None
             with _cctv_stream_lock:
-                _active_stream_viewers += 1
+                app_mod._active_stream_viewers += 1
 
             try:
                 from agent.hardware.manager import HardwareCapabilityManager
@@ -262,10 +266,11 @@ class HardwareMixin:
                     cam_id = query.get("camera_id", ["0"])[0] or "0"
                     target_fps = int(query.get("fps", [30])[0] or 30)
                     enable_aud = query.get("audio", ["false"])[0].lower() in ("1", "true", "yes")
-                    ok, res = mgr.live_call.start_session(
+                    res = mgr.live_call.start_session(
                         parameters={"quality": preset_q, "camera_id": cam_id, "fps": target_fps, "audio_enabled": enable_aud, "jpeg_quality": 60},
-                        timeout_sec=300.0
+                        timeout_sec=86400.0
                     )
+                    ok = bool(res.get("success"))
                     if not ok and res.get("error") != "SESSION_ALREADY_ACTIVE":
                         self.send_json(503, {"error": "No active camera session and auto-start failed", "details": res})
                         return True
@@ -306,8 +311,8 @@ class HardwareMixin:
                 return True
             finally:
                 with _cctv_stream_lock:
-                    _active_stream_viewers = max(0, _active_stream_viewers - 1)
-                    remaining = _active_stream_viewers
+                    app_mod._active_stream_viewers = max(0, app_mod._active_stream_viewers - 1)
+                    remaining = app_mod._active_stream_viewers
                 # Do not immediately kill live_call on MJPEG socket close: browser may be using
                 # frame-loop fallback (/live-call/frame) or switching cameras. The 15s inactivity
                 # watchdog in LiveCallProvider safely releases hardware when no consumers remain.
@@ -351,7 +356,7 @@ class HardwareMixin:
 
                 # If this was a one-off snapshot and no streaming viewer is connected, release camera
                 with _cctv_stream_lock:
-                    has_viewers = _active_stream_viewers > 0
+                    has_viewers = app_mod._active_stream_viewers > 0
                 if not was_active and not has_viewers:
                     mgr.live_call.stop_session("Snapshot complete - releasing camera")
 

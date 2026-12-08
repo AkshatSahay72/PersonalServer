@@ -260,7 +260,8 @@ async function startLiveCallSession() {
       quality: "480p",
       fps: 15,
       with_mic: liveCallMicEnabled,
-      with_speaker: true
+      with_speaker: true,
+      timeout_sec: 86400
     };
 
     const res = await apiFetch(`/api/nodes/${encodeURIComponent(nodeId)}/live-call/start`, {
@@ -449,7 +450,7 @@ function startLiveCallWebSocket(nodeId) {
         if (msg.type === "status" && msg.status) {
           _applyLiveCallStatusData(msg.status);
         } else if (msg.type === "terminated") {
-          handleRemoteSessionTermination();
+          handleRemoteSessionTermination(msg.reason);
         }
       } catch (_) {}
       return;
@@ -487,8 +488,17 @@ function startLiveCallWebSocket(nodeId) {
       clearInterval(liveCallWsPingTimer);
       liveCallWsPingTimer = null;
     }
-    if (liveCallWebSocket === ws) liveCallWebSocket = null;
-    if (!wsOpened) engageHttpFallback();
+    const wasCurrent = (liveCallWebSocket === ws);
+    if (wasCurrent) liveCallWebSocket = null;
+    if (!wsOpened) {
+      engageHttpFallback();
+    } else if (wasCurrent && activeLiveCallSession && activeLiveCallSession.nodeId === nodeId) {
+      setTimeout(() => {
+        if (activeLiveCallSession && activeLiveCallSession.nodeId === nodeId && !liveCallWebSocket) {
+          startLiveCallWebSocket(nodeId);
+        }
+      }, 1200);
+    }
   };
 }
 
@@ -854,12 +864,12 @@ window.updateNodeSpeakerVolume = async function(pctVal) {
   }
 };
 
-function handleRemoteSessionTermination() {
+function handleRemoteSessionTermination(reason) {
   stopLiveCallLoops();
   stopPushToTalk();
   activeLiveCallSession = null;
   updateCallControlsUI(false);
-  showCallError("Live call session was terminated by remote device or timeout.");
+  showCallError(reason || "Live call session was terminated by remote device or timeout.");
 }
 
 async function switchCallCamera() {
@@ -885,7 +895,7 @@ async function switchCallCamera() {
     console.error("Failed to switch camera:", err);
     showCallError(`Switch camera failed: ${err.message}`);
   } finally {
-    liveCallSwitchingCamera = false;
+    setTimeout(() => { liveCallSwitchingCamera = false; }, 1500);
     if (switchBtn) switchBtn.disabled = false;
   }
 }

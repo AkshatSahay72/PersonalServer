@@ -651,85 +651,96 @@ class LiveCallProvider:
         self._media_thread.start()
 
     def _media_client_loop(self, port: int):
-        retries = 0
-        sock = None
-        while not self._stop_event.is_set() and retries < 15:
-            try:
-                sock = socket.create_connection((self.bridge_host, port), timeout=2.0)
-                sock.settimeout(15.0)
-                self._media_socket = sock
-                logger.info("Connected to Native MediaStreamServer on port %d", port)
+        consecutive_failures = 0
+        while not self._stop_event.is_set() and consecutive_failures < 10:
+            if not self.current_session or self.current_session.state not in (SessionState.ACTIVE, SessionState.REQUESTED):
                 break
-            except Exception:
-                retries += 1
-                time.sleep(0.2)
-
-        if not sock:
-            logger.warning("Could not connect to MediaStreamServer on port %d; using fallback", port)
-            return
-
-        try:
-            while not self._stop_event.is_set():
-                magic = self._recv_exact(sock, 4)
-                if magic != MAGIC_PSMS:
+            sock = None
+            retries = 0
+            while not self._stop_event.is_set() and retries < 15:
+                try:
+                    sock = socket.create_connection((self.bridge_host, port), timeout=2.0)
+                    sock.settimeout(30.0)
+                    self._media_socket = sock
+                    logger.info("Connected to Native MediaStreamServer on port %d", port)
                     break
+                except Exception:
+                    retries += 1
+                    time.sleep(0.2)
 
-                type_byte = self._recv_exact(sock, 1)[0]
-                length = struct.unpack(">I", self._recv_exact(sock, 4))[0]
-                timestamp_ms = struct.unpack(">Q", self._recv_exact(sock, 8))[0]
+            if not sock:
+                consecutive_failures += 1
+                logger.warning("Could not connect to MediaStreamServer on port %d (attempt %d)", port, consecutive_failures)
+                time.sleep(0.5)
+                continue
 
-                if length > 2 * 1024 * 1024:
-                    break
-
-                payload = self._recv_exact(sock, length)
-
-                if type_byte == TYPE_VIDEO_FRAME and len(payload) >= 5:
-                    width = struct.unpack(">H", payload[0:2])[0]
-                    height = struct.unpack(">H", payload[2:4])[0]
-                    codec = payload[4]
-                    frame_bytes = payload[5:]
-
-                    with self._frame_lock:
-                        self._latest_jpeg_frame = frame_bytes
-                        self._frame_timestamp = timestamp_ms / 1000.0
-                    self._frame_event.set()
-
-                    if self.current_session:
-                        self.current_session.frames_received += 1
-
-                elif type_byte == TYPE_AUDIO_UPSTREAM and len(payload) >= 3:
-                    sample_rate = struct.unpack(">H", payload[0:2])[0]
-                    channels = payload[2]
-                    pcm_bytes = payload[3:]
-
-                    if self.current_session:
-                        self.current_session.audio_packets_received += 1
-
-                    with self._audio_buffer_lock:
-                        self._audio_sample_rate = sample_rate
-                        self._audio_channels = channels
-                        self._audio_buffer.extend(pcm_bytes)
-                        if len(self._audio_buffer) > 96000:
-                            self._audio_buffer = self._audio_buffer[-96000:]
-
-                    for listener in self._audio_listeners:
-                        try:
-                            listener(pcm_bytes, sample_rate, channels)
-                        except Exception:
-                            pass
-        except Exception as e:
-            if not self._stop_event.is_set():
-                logger.debug("Media client socket stream ended: %s", e)
-        finally:
             try:
-                if sock:
-                    sock.close()
-            except Exception:
-                pass
-            self._media_socket = None
-            if not self._stop_event.is_set() and self.current_session:
-                logger.warning("Media stream connection lost unexpectedly; resetting session state")
-                self.current_session.state = SessionState.IDLE
+                while not self._stop_event.is_set():
+                    magic = self._recv_exact(sock, 4)
+                    if magic != MAGIC_PSMS:
+                        break
+
+                    type_byte = self._recv_exact(sock, 1)[0]
+                    length = struct.unpack(">I", self._recv_exact(sock, 4))[0]
+                    timestamp_ms = struct.unpack(">Q", self._recv_exact(sock, 8))[0]
+
+                    if length > 2 * 1024 * 1024:
+                        break
+
+                    payload = self._recv_exact(sock, length)
+                    consecutive_failures = 0
+
+                    if type_byte == TYPE_VIDEO_FRAME and len(payload) >= 5:
+                        width = struct.unpack(">H", payload[0:2])[0]
+                        height = struct.unpack(">H", payload[2:4])[0]
+                        codec = payload[4]
+                        frame_bytes = payload[5:]
+
+                        with self._frame_lock:
+                            self._latest_jpeg_frame = frame_bytes
+                            self._frame_timestamp = timestamp_ms / 1000.0
+                        self._frame_event.set()
+
+                        if self.current_session:
+                            self.current_session.frames_received += 1
+
+                    elif type_byte == TYPE_AUDIO_UPSTREAM and len(payload) >= 3:
+                        sample_rate = struct.unpack(">H", payload[0:2])[0]
+                        channels = payload[2]
+                        pcm_bytes = payload[3:]
+
+                        if self.current_session:
+                            self.current_session.audio_packets_received += 1
+
+                        with self._audio_buffer_lock:
+                            self._audio_sample_rate = sample_rate
+                            self._audio_channels = channels
+                            self._audio_buffer.extend(pcm_bytes)
+                            if len(self._audio_buffer) > 96000:
+                                self._audio_buffer = self._audio_buffer[-96000:]
+
+                        for listener in self._audio_listeners:
+                            try:
+                                listener(pcm_bytes, sample_rate, channels)
+                            except Exception:
+                                pass
+            except Exception as e:
+                if not self._stop_event.is_set():
+                    consecutive_failures += 1
+                    logger.debug("Media client socket stream ended (reconnecting %d/10): %s", consecutive_failures, e)
+            finally:
+                try:
+                    if sock:
+                        sock.close()
+                except Exception:
+                    pass
+                self._media_socket = None
+            if not self._stop_event.is_set():
+                time.sleep(0.3)
+
+        if not self._stop_event.is_set() and self.current_session and consecutive_failures >= 10:
+            logger.warning("Media stream connection lost unexpectedly after %d retries; resetting session state", consecutive_failures)
+            self.current_session.state = SessionState.IDLE
 
     def _recv_exact(self, sock: socket.socket, num_bytes: int) -> bytes:
         data = bytearray()

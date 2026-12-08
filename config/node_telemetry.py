@@ -736,6 +736,7 @@ class ThermalProtectionManager:
         2. Simulated temperature override
         3. Real battery / CPU sensor telemetry
         """
+        is_cpu_fallback = False
         if temp_override is not None:
             temp_c = float(temp_override)
         elif self.simulated_temp is not None:
@@ -746,6 +747,11 @@ class ThermalProtectionManager:
             if temp_c is None:
                 cpu_thm = collect_cpu_thermal_info()
                 temp_c = cpu_thm.get("temperature_c")
+                is_cpu_fallback = temp_c is not None
+
+        throttle_min = 62.0 if is_cpu_fallback else TEMP_THROTTLE_MIN
+        critical_min = 70.0 if is_cpu_fallback else TEMP_CRITICAL_MIN
+        cooldown_clear = 55.0 if is_cpu_fallback else TEMP_COOLDOWN_CLEAR
 
         self.last_evaluated_at = time.time()
         if temp_c is not None:
@@ -753,7 +759,7 @@ class ThermalProtectionManager:
 
         # Handle Cooldown Lock Hysteresis FIRST:
         if self.cooldown_locked:
-            if temp_c is not None and temp_c <= TEMP_COOLDOWN_CLEAR:
+            if temp_c is not None and temp_c <= cooldown_clear:
                 self.cooldown_locked = False
             else:
                 curr = temp_c if temp_c is not None else self.last_temp_c
@@ -768,7 +774,7 @@ class ThermalProtectionManager:
                     "recommended_preset": "360p",
                     "recommended_fps": 0,
                     "recommended_jpeg_quality": 30,
-                    "message": f"Hardware cooling down ({curr_str}). Must reach <= {TEMP_COOLDOWN_CLEAR}°C to resume."
+                    "message": f"Hardware cooling down ({curr_str}). Must reach <= {cooldown_clear}°C to resume."
                 }
 
         # Default fallback if temperature cannot be determined on this platform
@@ -787,7 +793,7 @@ class ThermalProtectionManager:
             }
 
         # Evaluate States
-        if temp_c >= TEMP_CRITICAL_MIN:
+        if temp_c >= critical_min:
             self.cooldown_locked = True
             state = "CRITICAL"
             thermal_status = "CriticalOverheat"
@@ -796,8 +802,8 @@ class ThermalProtectionManager:
             preset = "360p"
             fps = 0
             quality = 30
-            msg = f"EMERGENCY: Battery temperature {temp_c}°C reached critical cutoff (>= {TEMP_CRITICAL_MIN}°C)."
-        elif temp_c >= TEMP_THROTTLE_MIN:
+            msg = f"EMERGENCY: Hardware temperature {temp_c}°C reached critical cutoff (>= {critical_min}°C)."
+        elif temp_c >= throttle_min:
             state = "THROTTLED"
             thermal_status = "Throttled"
             throttle_active = True
@@ -805,8 +811,8 @@ class ThermalProtectionManager:
             preset = "360p"
             fps = 5
             quality = 35
-            msg = f"WARNING: Battery temperature {temp_c}°C exceeded throttle threshold (>= {TEMP_THROTTLE_MIN}°C). Stream stepped down."
-        elif temp_c > TEMP_NORMAL_MAX:
+            msg = f"WARNING: Hardware temperature {temp_c}°C exceeded throttle threshold (>= {throttle_min}°C). Stream stepped down."
+        elif temp_c > (50.0 if is_cpu_fallback else TEMP_NORMAL_MAX):
             state = "WARM"
             thermal_status = "Warm"
             throttle_active = False
