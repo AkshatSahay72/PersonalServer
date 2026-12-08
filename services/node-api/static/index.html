@@ -1297,8 +1297,9 @@
         <div class="section-card live-call-card">
           <div class="section-header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
             <div style="display: flex; align-items: center; gap: 10px;">
-              <span class="section-title">Live Video & Two-Way Audio Communication</span>
+              <span class="section-title">Live CCTV & Two-Way Audio</span>
               <span id="call-status-badge" class="badge badge-secondary mono">IDLE</span>
+              <span class="cell-muted mono" style="font-size: 11px;">On-demand · Zero storage</span>
             </div>
             <div style="display: flex; align-items: center; gap: 8px;">
               <label for="call-device-select" class="mono cell-muted" style="font-size: 12px;">Target Device:</label>
@@ -1308,6 +1309,9 @@
               <button id="call-refresh-devices-btn" class="btn btn-sm" onclick="populateCallDevices()" title="Refresh Nodes">⟳</button>
             </div>
           </div>
+
+          <!-- CCTV Scattered Nodes Quick-Switch Strip -->
+          <div id="call-node-pills" style="display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--border-subtle); background: rgba(255,255,255,0.015);"></div>
 
           <!-- Video & Live Call Viewport -->
           <div class="live-call-container">
@@ -1359,6 +1363,18 @@
                 <button id="call-talk-btn" class="btn btn-secondary" onmousedown="startPushToTalk()" onmouseup="stopPushToTalk()" ontouchstart="startPushToTalk()" ontouchend="stopPushToTalk()" style="display: none;" title="Hold to speak through phone speaker">
                   <span id="call-talk-label">🎙️ Push to Talk</span>
                 </button>
+                <div id="call-volume-controls" style="display: none; align-items: center; gap: 14px; flex-wrap: wrap;">
+                  <label class="mono cell-muted" style="display: inline-flex; align-items: center; gap: 6px; font-size: 11px;">
+                    <span>🎧 Listen Boost:</span>
+                    <input type="range" id="call-listen-gain" min="0" max="400" step="10" value="250" style="width: 90px; accent-color: var(--accent, #58a6ff);" oninput="updateListenGain(this.value)">
+                    <span id="call-listen-gain-val" style="min-width: 36px;">250%</span>
+                  </label>
+                  <label class="mono cell-muted" style="display: inline-flex; align-items: center; gap: 6px; font-size: 11px;">
+                    <span>📢 Speaker:</span>
+                    <input type="range" id="call-speaker-vol" min="0" max="100" step="5" value="100" style="width: 85px; accent-color: var(--accent, #58a6ff);" onchange="updateNodeSpeakerVolume(this.value)">
+                    <span id="call-speaker-vol-val" style="min-width: 34px;">100%</span>
+                  </label>
+                </div>
               </div>
 
               <div class="call-controls-right mono cell-muted" id="call-session-meta">

@@ -27,6 +27,9 @@ let liveCallLastStatusTime = 0;
 let liveCallFallbackStarted = false;
 let liveCallConsecutiveInactivePolls = 0;
 let liveCallSwitchingCamera = false;
+let liveCallAudioGainNode = null;
+let liveCallListenGain = 2.5;
+let liveCallSpeakerVolume = 1.0;
 
 async function loadLiveCall() {
   await populateCallDevices();
@@ -85,10 +88,45 @@ async function populateCallDevices() {
     }
 
     updateCallTargetNodeText();
+    renderCallNodePills(nodes);
   } catch (err) {
     console.error("Failed to populate call devices:", err);
     showCallError(`Failed to load devices: ${err.message}`);
   }
+}
+
+function renderCallNodePills(nodes) {
+  const pillsWrap = document.getElementById("call-node-pills");
+  if (!pillsWrap) return;
+  if (!nodes || nodes.length === 0) {
+    pillsWrap.innerHTML = `<span class="mono cell-muted" style="font-size: 11px;">No camera nodes registered.</span>`;
+    return;
+  }
+  const select = document.getElementById("call-device-select");
+  const activeId = activeLiveCallSession?.nodeId || select?.value || "";
+  pillsWrap.innerHTML = nodes.map(n => {
+    const isOnline = (n.status || "").toUpperCase() === "ONLINE";
+    const isSelected = n.node_id === activeId;
+    const isStreaming = activeLiveCallSession && activeLiveCallSession.nodeId === n.node_id;
+    const label = n.name || n.hostname || n.node_id;
+    const dot = isStreaming ? "🔴" : isOnline ? "🟢" : "⚪";
+    const cls = isSelected ? "btn btn-sm btn-primary" : "btn btn-sm";
+    return `<button type="button" class="${cls}" data-cctv-node="${n.node_id}" ${!isOnline ? "disabled" : ""}>${dot} ${label}</button>`;
+  }).join("");
+  pillsWrap.querySelectorAll("[data-cctv-node]").forEach(btn => {
+    btn.addEventListener("click", async () => {
+      const targetId = btn.getAttribute("data-cctv-node");
+      if (!targetId) return;
+      if (select) select.value = targetId;
+      updateCallTargetNodeText();
+      if (activeLiveCallSession && activeLiveCallSession.nodeId !== targetId) {
+        await endLiveCallSession();
+        await startLiveCallSession();
+      } else {
+        renderCallNodePills(nodes);
+      }
+    });
+  });
 }
 
 function updateCallTargetNodeText() {
@@ -147,6 +185,7 @@ function updateCallControlsUI(isActive) {
   const videoStream = document.getElementById("call-video-stream");
   const telemetry = document.getElementById("call-telemetry-overlay");
   const hwPills = document.getElementById("call-hardware-pills");
+  const volControls = document.getElementById("call-volume-controls");
 
   if (isActive) {
     if (badge) {
@@ -158,6 +197,7 @@ function updateCallControlsUI(isActive) {
     if (switchCamBtn) switchCamBtn.style.display = "inline-flex";
     if (toggleMicBtn) toggleMicBtn.style.display = "inline-flex";
     if (talkBtn) talkBtn.style.display = "inline-flex";
+    if (volControls) volControls.style.display = "inline-flex";
     if (deviceSelect) deviceSelect.disabled = true;
     if (placeholder) placeholder.style.display = "none";
     if (videoStream) videoStream.style.display = "block";
@@ -177,6 +217,7 @@ function updateCallControlsUI(isActive) {
     if (switchCamBtn) switchCamBtn.style.display = "none";
     if (toggleMicBtn) toggleMicBtn.style.display = "none";
     if (talkBtn) talkBtn.style.display = "none";
+    if (volControls) volControls.style.display = "none";
     if (deviceSelect) deviceSelect.disabled = false;
     if (placeholder) placeholder.style.display = "flex";
     if (videoStream) {
@@ -356,13 +397,14 @@ function startLiveCallStreamOrLoop(nodeId) {
       }
     };
 
-    // Watchdog fallback: if no frames rendered after 2.5s, engage rapid frame loop
+    // Watchdog fallback: only engage frame loop if MJPEG stream failed to render any width after 3.5s
     setTimeout(() => {
-      if (liveCallFrameLoopActive && liveCallFpsCounter === 0) {
-        console.info("MJPEG stream watchdog: No frames received in 2.5s; engaging frame loop fallback");
+      const hasRenderedMjpeg = videoStream.naturalWidth > 0 || liveCallFpsCounter > 0;
+      if (liveCallFrameLoopActive && !hasRenderedMjpeg) {
+        console.info("MJPEG stream watchdog: No frames rendered in 3.5s; engaging throttled frame loop fallback");
         startLiveCallFrameLoopFallback(nodeId);
       }
-    }, 2500);
+    }, 3500);
   }
 
   if (liveCallFpsTimer) clearInterval(liveCallFpsTimer);
@@ -378,8 +420,10 @@ function startLiveCallFrameLoopFallback(nodeId) {
   if (!liveCallFrameLoopActive || !activeLiveCallSession || liveCallFallbackStarted) return;
   liveCallFallbackStarted = true;
   let isFetching = false;
+  let nextDelayMs = 200;
   const loop = async () => {
     if (!liveCallFrameLoopActive || !activeLiveCallSession) return;
+    nextDelayMs = 200;
     if (!isFetching) {
       isFetching = true;
       const startT = performance.now();
@@ -387,7 +431,9 @@ function startLiveCallFrameLoopFallback(nodeId) {
         liveCallFetchAbortController = new AbortController();
         const url = `/api/nodes/${encodeURIComponent(nodeId)}/live-call/frame?t=${Date.now()}`;
         const res = await fetch(url, { signal: liveCallFetchAbortController.signal });
-        if (res.ok) {
+        if (res.status === 429) {
+          nextDelayMs = 1200;
+        } else if (res.ok) {
           const blob = await res.blob();
           if (blob.size > 0 && liveCallFrameLoopActive) {
             const objectUrl = URL.createObjectURL(blob);
@@ -417,7 +463,7 @@ function startLiveCallFrameLoopFallback(nodeId) {
       }
     }
     if (liveCallFrameLoopActive) {
-      setTimeout(loop, 40);
+      setTimeout(loop, nextDelayMs);
     }
   };
   loop();
@@ -436,13 +482,17 @@ function startLiveCallAudioReceiver(nodeId) {
   }
 
   let isFetchingAudio = false;
+  let audioPollDelay = 220;
   const pollAudio = async () => {
     if (!liveCallAudioReceiverActive || !activeLiveCallSession) return;
+    audioPollDelay = 220;
     if (!isFetchingAudio && liveCallMicEnabled) {
       isFetchingAudio = true;
       try {
         const res = await fetch(`/api/nodes/${encodeURIComponent(nodeId)}/live-call/audio`);
-        if (res.ok) {
+        if (res.status === 429) {
+          audioPollDelay = 1200;
+        } else if (res.ok) {
           const data = await res.json();
           if (data && data.pcm_base64 && data.bytes > 0 && liveCallAudioPlayContext) {
             playRawPcmChunk(data.pcm_base64, data.sample_rate || 16000, data.channels || 1);
@@ -455,7 +505,7 @@ function startLiveCallAudioReceiver(nodeId) {
       }
     }
     if (liveCallAudioReceiverActive) {
-      setTimeout(pollAudio, 150);
+      setTimeout(pollAudio, audioPollDelay);
     }
   };
   pollAudio();
@@ -483,7 +533,14 @@ function playRawPcmChunk(b64, sampleRate, channels) {
 
     const source = liveCallAudioPlayContext.createBufferSource();
     source.buffer = audioBuf;
-    source.connect(liveCallAudioPlayContext.destination);
+    if (!liveCallAudioGainNode || liveCallAudioGainNode.context !== liveCallAudioPlayContext) {
+      liveCallAudioGainNode = liveCallAudioPlayContext.createGain();
+      liveCallAudioGainNode.gain.value = liveCallListenGain;
+      const compressor = liveCallAudioPlayContext.createDynamicsCompressor();
+      liveCallAudioGainNode.connect(compressor);
+      compressor.connect(liveCallAudioPlayContext.destination);
+    }
+    source.connect(liveCallAudioGainNode);
 
     const currentTime = liveCallAudioPlayContext.currentTime;
     if (liveCallAudioNextPlayTime < currentTime) {
@@ -571,8 +628,49 @@ function startLiveCallStatusPolling(nodeId) {
     } catch (e) {
       console.debug("Status polling error:", e);
     }
-  }, 1000);
+  }, 2000);
 }
+
+async function _liveCallUpdateWithRetry(nodeId, payload) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      return await apiFetch(`/api/nodes/${encodeURIComponent(nodeId)}/live-call/update`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+    } catch (err) {
+      if (attempt === 0 && (String(err.message || "").includes("429") || String(err.message || "").includes("Failed to fetch"))) {
+        await new Promise(r => setTimeout(r, 450));
+        continue;
+      }
+      throw err;
+    }
+  }
+}
+
+window.updateListenGain = function(pctVal) {
+  const pct = Math.max(0, Math.min(400, Number(pctVal) || 0));
+  liveCallListenGain = pct / 100.0;
+  const label = document.getElementById("call-listen-gain-val");
+  if (label) label.textContent = `${pct}%`;
+  if (liveCallAudioGainNode) {
+    liveCallAudioGainNode.gain.value = liveCallListenGain;
+  }
+};
+
+window.updateNodeSpeakerVolume = async function(pctVal) {
+  const pct = Math.max(0, Math.min(100, Number(pctVal) || 0));
+  liveCallSpeakerVolume = pct / 100.0;
+  const label = document.getElementById("call-speaker-vol-val");
+  if (label) label.textContent = `${pct}%`;
+  if (!activeLiveCallSession) return;
+  try {
+    await _liveCallUpdateWithRetry(activeLiveCallSession.nodeId, { speaker_volume: liveCallSpeakerVolume });
+  } catch (err) {
+    console.warn("Speaker volume update error:", err);
+  }
+};
 
 function handleRemoteSessionTermination() {
   stopLiveCallLoops();
@@ -592,11 +690,7 @@ async function switchCallCamera() {
   liveCallConsecutiveInactivePolls = 0;
 
   try {
-    const res = await apiFetch(`/api/nodes/${encodeURIComponent(nodeId)}/live-call/update`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ camera: newFacing, camera_id: newFacing === "front" ? "1" : "0" })
-    });
+    const res = await _liveCallUpdateWithRetry(nodeId, { camera: newFacing, camera_id: newFacing === "front" ? "1" : "0" });
     if (res && res.success) {
       liveCallCurrentFacing = newFacing;
       activeLiveCallSession.facing = newFacing;
@@ -623,11 +717,7 @@ async function toggleNodeMic() {
   if (toggleBtn) toggleBtn.disabled = true;
 
   try {
-    const res = await apiFetch(`/api/nodes/${encodeURIComponent(nodeId)}/live-call/update`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ with_mic: newMicState })
-    });
+    const res = await _liveCallUpdateWithRetry(nodeId, { with_mic: newMicState });
     if (res && res.success) {
       liveCallMicEnabled = newMicState;
       activeLiveCallSession.micEnabled = newMicState;
