@@ -1472,6 +1472,25 @@
                 <span class="toggle-slider"></span>
               </label>
             </div>
+            <div id="share-pin-row" style="padding: 10px 12px; margin-bottom: 10px; border: 1px solid var(--border-color); border-radius: var(--radius); background: rgba(255,255,255,0.02);">
+              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+                <div>
+                  <label for="share-pin-input" style="font-size: 12px; font-weight: 600; display: block;">PIN / Password Protection (Optional)</label>
+                  <span class="cell-muted" style="font-size: 11px;">4–18 characters (digits or letters, no special rules). Protects against URL exposure.</span>
+                </div>
+                <span id="share-pin-badge" class="badge badge-secondary mono" style="font-size: 10px;">Open Link</span>
+              </div>
+              <div style="display: flex; gap: 6px; align-items: center;">
+                <input type="password" id="share-pin-input" class="form-input mono" minlength="4" maxlength="18" placeholder="4–18 char PIN or password" style="font-size: 12px; flex: 1;">
+                <button type="button" class="btn btn-sm" id="share-pin-eye-btn" onclick="toggleSharePinVisibility()" title="Show/Hide">👁</button>
+                <button type="button" class="btn btn-sm btn-primary" id="share-pin-save-btn" onclick="saveSharePin()">Set PIN</button>
+                <button type="button" class="btn btn-sm" id="share-pin-clear-btn" onclick="clearSharePin()" style="display: none;">Remove</button>
+              </div>
+            </div>
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px;">
+              <span class="cell-muted mono" style="font-size: 11px;">Private Token URL (unguessable):</span>
+              <button type="button" class="btn btn-sm" id="share-copy-token-btn" onclick="copyShareTokenUrl()">Copy Token URL</button>
+            </div>
             <div class="cell-muted mono" style="font-size: 11px; line-height: 1.4;">
               Turning sharing OFF immediately revokes public access. Re-enabling sharing will generate a fresh URL.
             </div>

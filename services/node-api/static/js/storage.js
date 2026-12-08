@@ -1,3 +1,4 @@
+let currentShareTokenUrl = "";
 // PersonalServer UI Module: Storage Explorer & 90MB Chunked Uploader
 // 4. Storage View (Windows File Explorer Subsystem)
 let cachedStorageItems = [];
@@ -1040,14 +1041,18 @@ window.openShareModal = async function(itemRelPath, isDir = false) {
       if (statusText) statusText.textContent = "ON";
       const canonicalUrl = res.share_url || res.url;
       if (urlInput) urlInput.value = canonicalUrl;
+      currentShareTokenUrl = res.token_url || "";
       if (uploadToggle) uploadToggle.checked = !!res.allow_upload;
+      _updateSharePinUI(!!res.pin_protected);
       if (linkSection) linkSection.style.display = "block";
       if (privateSection) privateSection.style.display = "none";
     } else {
       if (toggleInput) toggleInput.checked = false;
       if (statusText) statusText.textContent = "OFF";
       if (urlInput) urlInput.value = "";
+      currentShareTokenUrl = "";
       if (uploadToggle) uploadToggle.checked = false;
+      _updateSharePinUI(false);
       if (linkSection) linkSection.style.display = "none";
       if (privateSection) privateSection.style.display = "block";
     }
@@ -1113,6 +1118,8 @@ window.toggleFileSharing = async function(event) {
         throw new Error("Server did not return a canonical share URL");
       }
       if (urlInput) urlInput.value = canonicalUrl;
+      currentShareTokenUrl = res.token_url || "";
+      _updateSharePinUI(!!res.pin_protected);
       if (uploadPermRow) uploadPermRow.style.display = currentSharingIsDir ? "flex" : "none";
       if (linkSection) linkSection.style.display = "block";
       if (privateSection) privateSection.style.display = "none";
@@ -1150,11 +1157,13 @@ window.toggleShareUploadPermission = async function(event) {
         path: currentSharingPath,
         node: cleanNode,
         is_dir: true,
-        allow_upload: allowUpload
+        allow_upload: allowUpload,
+        update_only: true
       })
     });
     if (urlInput && (res.share_url || res.url)) {
       urlInput.value = res.share_url || res.url;
+      currentShareTokenUrl = res.token_url || currentShareTokenUrl || "";
     }
   } catch (err) {
     event.target.checked = !allowUpload;
@@ -1163,6 +1172,103 @@ window.toggleShareUploadPermission = async function(event) {
       errorEl.style.display = "block";
     }
   }
+};
+
+function _updateSharePinUI(pinProtected) {
+  const badge = document.getElementById("share-pin-badge");
+  const clearBtn = document.getElementById("share-pin-clear-btn");
+  const pinInput = document.getElementById("share-pin-input");
+  if (badge) {
+    badge.textContent = pinProtected ? "🔒 PIN Protected" : "Open Link";
+    badge.className = pinProtected ? "badge badge-success mono" : "badge badge-secondary mono";
+  }
+  if (clearBtn) clearBtn.style.display = pinProtected ? "inline-flex" : "none";
+  if (pinInput && !pinProtected) pinInput.value = "";
+}
+
+window.toggleSharePinVisibility = function() {
+  const pinInput = document.getElementById("share-pin-input");
+  if (!pinInput) return;
+  pinInput.type = pinInput.type === "password" ? "text" : "password";
+};
+
+window.saveSharePin = async function() {
+  if (!currentSharingPath) return;
+  const pinInput = document.getElementById("share-pin-input");
+  const errorEl = document.getElementById("share-modal-error");
+  const saveBtn = document.getElementById("share-pin-save-btn");
+  const pin = pinInput ? pinInput.value : "";
+  if (errorEl) { errorEl.style.display = "none"; errorEl.textContent = ""; }
+  if (!pin || pin.length < 4 || pin.length > 18) {
+    if (errorEl) {
+      errorEl.textContent = "PIN or password must be 4 to 18 characters.";
+      errorEl.style.display = "block";
+    }
+    return;
+  }
+  if (saveBtn) saveBtn.disabled = true;
+  try {
+    const cleanNode = (selectedStorageNode && selectedStorageNode !== "auto") ? selectedStorageNode : "";
+    const res = await apiFetch("/storage/share", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        path: currentSharingPath,
+        node: cleanNode,
+        is_dir: currentSharingIsDir,
+        pin: pin,
+        update_only: true
+      })
+    });
+    _updateSharePinUI(!!res.pin_protected);
+    if (pinInput) pinInput.value = "";
+  } catch (err) {
+    if (errorEl) {
+      errorEl.textContent = err.message || "Failed setting PIN";
+      errorEl.style.display = "block";
+    }
+  } finally {
+    if (saveBtn) saveBtn.disabled = false;
+  }
+};
+
+window.clearSharePin = async function() {
+  if (!currentSharingPath) return;
+  const errorEl = document.getElementById("share-modal-error");
+  if (errorEl) { errorEl.style.display = "none"; errorEl.textContent = ""; }
+  try {
+    const cleanNode = (selectedStorageNode && selectedStorageNode !== "auto") ? selectedStorageNode : "";
+    const res = await apiFetch("/storage/share", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        path: currentSharingPath,
+        node: cleanNode,
+        is_dir: currentSharingIsDir,
+        clear_pin: true,
+        update_only: true
+      })
+    });
+    _updateSharePinUI(!!res.pin_protected);
+  } catch (err) {
+    if (errorEl) {
+      errorEl.textContent = err.message || "Failed removing PIN";
+      errorEl.style.display = "block";
+    }
+  }
+};
+
+window.copyShareTokenUrl = function() {
+  const urlInput = document.getElementById("share-url-input");
+  const btn = document.getElementById("share-copy-token-btn");
+  const tokenUrl = currentShareTokenUrl || urlInput?.value;
+  if (!tokenUrl) return;
+  navigator.clipboard?.writeText(tokenUrl).then(() => {
+    if (btn) {
+      btn.textContent = "Copied!";
+      setTimeout(() => { btn.textContent = "Copy Token URL"; }, 1800);
+    }
+  }).catch(() => {});
 };
 
 window.copyShareUrl = async function() {

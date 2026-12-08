@@ -1342,6 +1342,84 @@ class TestStorageSharing(unittest.TestCase):
             "Uploaded by collaborator",
         )
 
+    def test_33_share_pin_protection_and_unlock(self):
+        """Verify optional 4-18 char PIN/password protects shared folders/files and unlocks via cookie."""
+        # 1. Invalid PIN lengths (<4 or >18) return 400
+        st_short, _, _, _ = http_request(
+            f"{self.base_url}/storage/share",
+            method="POST",
+            data={"path": "nested_folder", "is_dir": True, "pin": "123"},
+            headers=self.auth_headers(),
+        )
+        self.assertEqual(st_short, 400)
+        st_long, _, _, _ = http_request(
+            f"{self.base_url}/storage/share",
+            method="POST",
+            data={"path": "nested_folder", "is_dir": True, "pin": "1234567890123456789"},
+            headers=self.auth_headers(),
+        )
+        self.assertEqual(st_long, 400)
+
+        # 2. Valid simple 4-digit PIN protects the shared folder
+        st_ok, res_ok, _, _ = http_request(
+            f"{self.base_url}/storage/share",
+            method="POST",
+            data={"path": "nested_folder", "is_dir": True, "pin": "4321"},
+            headers=self.auth_headers(),
+        )
+        self.assertEqual(st_ok, 200)
+        self.assertTrue(res_ok.get("pin_protected"))
+        sid = res_ok["share_id"]
+
+        # 3. Root HTML serves PIN gate (no __SHARE_RECORD__ leaked); /list returns 401
+        st_gate, _, gate_bytes, _ = http_request(f"{self.base_url}/share/{sid}")
+        self.assertEqual(st_gate, 200)
+        self.assertIn("PIN / Password Protected", gate_bytes.decode("utf-8"))
+        self.assertNotIn("__SHARE_RECORD__", gate_bytes.decode("utf-8"))
+
+        st_locked, _, _, _ = http_request(f"{self.base_url}/share/{sid}/list")
+        self.assertEqual(st_locked, 401)
+
+        # 4. Wrong PIN returns 401
+        st_bad, _, _, _ = http_request(
+            f"{self.base_url}/share/{sid}/unlock",
+            method="POST",
+            data={"pin": "9999"},
+        )
+        self.assertEqual(st_bad, 401)
+
+        # 5. Correct PIN returns 200 and Set-Cookie, unlocking /list and /file
+        st_ul, res_ul, _, h_ul = http_request(
+            f"{self.base_url}/share/{sid}/unlock",
+            method="POST",
+            data={"pin": "4321"},
+        )
+        self.assertEqual(st_ul, 200)
+        self.assertTrue(res_ul.get("unlocked"))
+        set_cookie = h_ul.get("Set-Cookie", "")
+        self.assertIn(f"ps_share_auth_{sid}=", set_cookie)
+        cookie_pair = set_cookie.split(";", 1)[0]
+
+        st_list_ok, list_body, _, _ = http_request(
+            f"{self.base_url}/share/{sid}/list",
+            headers={"Cookie": cookie_pair},
+        )
+        self.assertEqual(st_list_ok, 200)
+        self.assertTrue(any(it["name"] == "inner.txt" for it in list_body.get("items", [])))
+
+        # 6. Clearing PIN keeps same share_id active and opens access
+        st_clr, res_clr, _, _ = http_request(
+            f"{self.base_url}/storage/share",
+            method="POST",
+            data={"path": "nested_folder", "is_dir": True, "clear_pin": True, "update_only": True},
+            headers=self.auth_headers(),
+        )
+        self.assertEqual(st_clr, 200)
+        self.assertFalse(res_clr.get("pin_protected"))
+        self.assertEqual(res_clr.get("share_id"), sid)
+        st_open, _, _, _ = http_request(f"{self.base_url}/share/{sid}/list")
+        self.assertEqual(st_open, 200)
+
 
 if __name__ == "__main__":
     unittest.main()

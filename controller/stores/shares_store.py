@@ -7,8 +7,10 @@ Persistent registry for public storage share links.
 
 import sys
 import json
+import hmac
+import hashlib
 import secrets
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, Tuple
 from pathlib import Path
 
 from common.time_utils import get_current_iso_timestamp
@@ -86,7 +88,32 @@ def find_active_share(node_id: str, rel_path: str, paths: Optional[Any] = None) 
     return None
 
 
-def create_share(node_id: str, rel_path: str, filename: str = "", is_dir: bool = False, allow_upload: bool = False, paths: Optional[Any] = None) -> Dict[str, Any]:
+def hash_share_pin(pin: str, salt_hex: Optional[str] = None) -> Tuple[str, str]:
+    """Validates (4-18 chars, any characters allowed) and hashes a share PIN/password."""
+    clean_pin = str(pin or "")
+    if len(clean_pin) < 4 or len(clean_pin) > 18:
+        raise ValueError("PIN or password must be 4 to 18 characters.")
+    salt = bytes.fromhex(salt_hex) if salt_hex else secrets.token_bytes(16)
+    digest = hashlib.pbkdf2_hmac("sha256", clean_pin.encode("utf-8"), salt, 100_000).hex()
+    return salt.hex(), digest
+
+
+def verify_share_pin(share: Optional[Dict[str, Any]], pin: str) -> bool:
+    """Constant-time verification of a share PIN/password."""
+    if not share or not share.get("pin_protected"):
+        return True
+    salt_hex = share.get("pin_salt") or ""
+    expected_hash = share.get("pin_hash") or ""
+    if not salt_hex or not expected_hash or not pin:
+        return False
+    try:
+        _, candidate_hash = hash_share_pin(pin, salt_hex=salt_hex)
+        return hmac.compare_digest(candidate_hash, expected_hash)
+    except Exception:
+        return False
+
+
+def create_share(node_id: str, rel_path: str, filename: str = "", is_dir: bool = False, allow_upload: bool = False, pin: Optional[str] = None, paths: Optional[Any] = None) -> Dict[str, Any]:
     """
     Creates a new public share record with a cryptographically secure random token.
     Immediately revokes any existing active share for the same file/folder and node.
@@ -98,10 +125,18 @@ def create_share(node_id: str, rel_path: str, filename: str = "", is_dir: bool =
     clean_filename = filename or Path(clean_path).name or clean_path
     item_type = "folder" if is_dir else "file"
 
+    pin_protected = False
+    pin_salt = ""
+    pin_hash = ""
+    if pin is not None and str(pin) != "":
+        pin_salt, pin_hash = hash_share_pin(str(pin))
+        pin_protected = True
+
     with DB_LOCK:
         db = load_shares_db(paths)
         shares = db.setdefault("shares", {})
 
+        # Preserve existing PIN if caller didn't explicitly pass pin or clear it? No, explicit pin arg sets it.
         # Revoke existing active shares for this specific file/folder/node
         for s in shares.values():
             if not s.get("revoked", False):
@@ -124,15 +159,48 @@ def create_share(node_id: str, rel_path: str, filename: str = "", is_dir: bool =
             "is_dir": bool(is_dir),
             "item_type": item_type,
             "allow_upload": can_upload,
+            "pin_protected": pin_protected,
+            "pin_salt": pin_salt,
+            "pin_hash": pin_hash,
             "created_at": get_current_iso_timestamp(),
             "revoked": False,
-            "access": "link",
+            "access": "pin" if pin_protected else "link",
             "permission": "upload" if can_upload else "view"
         }
 
         shares[share_id] = record
     save_shares_db(db, paths)
     return record
+
+
+def update_share_options(share_id: str, allow_upload: Optional[bool] = None, pin: Optional[str] = None, clear_pin: bool = False, paths: Optional[Any] = None) -> Optional[Dict[str, Any]]:
+    """Updates allow_upload and/or PIN/password protection on an existing active share."""
+    pin_salt = None
+    pin_hash = None
+    if pin is not None and str(pin) != "":
+        pin_salt, pin_hash = hash_share_pin(str(pin))
+
+    with DB_LOCK:
+        db = load_shares_db(paths)
+        share = db.get("shares", {}).get(share_id)
+        if not share or share.get("revoked", False):
+            return None
+        if allow_upload is not None and (share.get("is_dir") or share.get("item_type") == "folder"):
+            can_upload = bool(allow_upload)
+            share["allow_upload"] = can_upload
+            share["permission"] = "upload" if can_upload else "view"
+        if clear_pin:
+            share["pin_protected"] = False
+            share["pin_salt"] = ""
+            share["pin_hash"] = ""
+            share["access"] = "link"
+        elif pin_hash is not None:
+            share["pin_protected"] = True
+            share["pin_salt"] = pin_salt
+            share["pin_hash"] = pin_hash
+            share["access"] = "pin"
+    save_shares_db(db, paths)
+    return share
 
 
 def find_active_folder_share_for_path(node_id: str, rel_path: str, paths: Optional[Any] = None) -> Optional[Dict[str, Any]]:

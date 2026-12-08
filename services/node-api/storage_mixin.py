@@ -33,12 +33,148 @@ from controller.stores.shares_store import (
     find_active_share,
     find_active_folder_share_for_path,
     create_share,
+    update_share_options,
+    verify_share_pin,
     revoke_share,
 )
 
 
 class StorageMixin:
     """OOP mixin providing storage, chunked upload, and share route handlers."""
+
+    def _get_share_cookie_secret(self) -> str:
+        """Returns stable HMAC key for share unlock session cookies."""
+        try:
+            ef = self._app().SECRETS_DIR / "enrollment.token"
+            if ef.exists():
+                val = ef.read_text(encoding="utf-8").strip()
+                if val:
+                    return val
+        except Exception:
+            pass
+        return "ps-share-cookie-fallback-key"
+
+    def _make_share_unlock_token(self, share: dict) -> str:
+        """Generates an HMAC-SHA256 unlock token bound to share_id and current pin_hash."""
+        import hmac as _hmac
+        import hashlib as _hashlib
+        sid = share.get("share_id", "")
+        ph = (share.get("pin_hash") or "")[:16]
+        msg = f"{sid}:{ph}".encode("utf-8")
+        return _hmac.new(self._get_share_cookie_secret().encode("utf-8"), msg, _hashlib.sha256).hexdigest()
+
+    def _is_share_unlocked(self, share: dict) -> bool:
+        """Checks whether a PIN-protected share has a valid unlock cookie."""
+        if not share or not share.get("pin_protected"):
+            return True
+        raw_cookie = (self.headers.get("Cookie") or "") if self.headers else ""
+        if not raw_cookie:
+            return False
+        cookie_name = f"ps_share_auth_{share.get('share_id', '')}"
+        expected = self._make_share_unlock_token(share)
+        import http.cookies
+        import hmac as _hmac
+        c = http.cookies.SimpleCookie()
+        try:
+            c.load(raw_cookie)
+        except Exception:
+            return False
+        morsel = c.get(cookie_name)
+        if not morsel:
+            return False
+        return _hmac.compare_digest(morsel.value.strip(), expected)
+
+    def _serve_share_pin_gate(self, share: dict):
+        """Serves a clean dark PIN/password unlock gate for protected shares."""
+        import html as _html
+        sid = _html.escape(share.get("share_id", ""))
+        fname = _html.escape(share.get("filename") or "Protected Share")
+        html_doc = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PersonalServer — Protected Share</title>
+  <style>
+    * {{ box-sizing: border-box; }}
+    body {{
+      margin: 0; min-height: 100vh; background: #0d1117; color: #e6edf3;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      display: flex; align-items: center; justify-content: center; padding: 20px;
+    }}
+    .card {{
+      width: min(420px, 100%); background: #161b22; border: 1px solid #21262d;
+      border-radius: 8px; padding: 28px 26px; box-shadow: 0 20px 50px rgba(0,0,0,0.55);
+    }}
+    .badge {{
+      display: inline-block; font-size: 11px; font-family: ui-monospace, monospace;
+      padding: 3px 9px; border-radius: 999px; background: rgba(88,166,255,0.12);
+      border: 1px solid rgba(88,166,255,0.35); color: #58a6ff; margin-bottom: 12px;
+    }}
+    h1 {{ margin: 0 0 6px; font-size: 17px; font-weight: 600; word-break: break-word; }}
+    p {{ margin: 0 0 18px; font-size: 13px; color: #8b949e; line-height: 1.45; }}
+    .row {{ display: flex; gap: 8px; margin-bottom: 12px; }}
+    input {{
+      flex: 1; padding: 9px 12px; border-radius: 6px; border: 1px solid #30363d;
+      background: #0d1117; color: #e6edf3; font-size: 14px; outline: none;
+    }}
+    input:focus {{ border-color: #58a6ff; }}
+    button {{
+      padding: 9px 16px; border-radius: 6px; border: 1px solid #2ea043;
+      background: #238636; color: #fff; font-size: 13px; font-weight: 600; cursor: pointer;
+    }}
+    button:hover {{ background: #2ea043; }}
+    .err {{ color: #f85149; font-size: 12px; min-height: 16px; font-family: ui-monospace, monospace; }}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="badge">🔒 PIN / Password Protected</div>
+    <h1>{fname}</h1>
+    <p>Enter the PIN or password (4–18 characters) to access this shared item.</p>
+    <form id="unlock-form">
+      <div class="row">
+        <input type="password" id="pin-input" minlength="4" maxlength="18" placeholder="Enter PIN or password" autofocus required />
+        <button type="submit" id="unlock-btn">Unlock</button>
+      </div>
+      <div id="unlock-err" class="err"></div>
+    </form>
+  </div>
+  <script>
+    document.getElementById("unlock-form").addEventListener("submit", async (e) => {{
+      e.preventDefault();
+      const pin = document.getElementById("pin-input").value;
+      const errEl = document.getElementById("unlock-err");
+      errEl.textContent = "";
+      try {{
+        const res = await fetch("/share/{sid}/unlock", {{
+          method: "POST",
+          headers: {{ "Content-Type": "application/json" }},
+          body: JSON.stringify({{ pin }})
+        }});
+        if (!res.ok) {{
+          const data = await res.json().catch(() => ({{}}));
+          errEl.textContent = data.error || "Incorrect PIN or password";
+          return;
+        }}
+        window.location.reload();
+      }} catch (err) {{
+        errEl.textContent = "Unlock request failed: " + err.message;
+      }}
+    }});
+  </script>
+</body>
+</html>"""
+        body = html_doc.encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        try:
+            self.wfile.write(body)
+        except Exception:
+            pass
 
     def serve_storage_file_inline(self, target_file: Path, filename: str = None, is_preview: bool = False, transcode: bool = False):
         """
@@ -366,6 +502,13 @@ class StorageMixin:
                 share_rel_path = share.get("path", "").replace("\\", "/").strip("/")
                 is_dir_share = bool(share.get("is_dir") or share.get("item_type") == "folder")
 
+                if not self._is_share_unlocked(share):
+                    if not action:
+                        self._serve_share_pin_gate(share)
+                    else:
+                        self.send_json(401, {"error": "PIN or password required", "pin_required": True})
+                    return True
+
                 is_local, remote_endpoint = self._app().resolve_target_node_endpoint(target_node)
                 if remote_endpoint == "INVALID":
                     self.send_json(404, {"error": "Storage node for this share is not available", "status": 404})
@@ -603,6 +746,10 @@ class StorageMixin:
                 self.send_json(404, {"error": "File not found", "status": 404})
                 return True
 
+            if not self._is_share_unlocked(active_share):
+                self._serve_share_pin_gate(active_share)
+                return True
+
             # If folder share: serve shared folder viewer
             if target_item.is_dir():
                 viewer_path = STATIC_DIR / "shared_folder.html"
@@ -704,6 +851,7 @@ class StorageMixin:
                     "share_id": active_share["share_id"],
                     "is_dir": is_dir,
                     "allow_upload": bool(active_share.get("allow_upload", False)),
+                    "pin_protected": bool(active_share.get("pin_protected", False)),
                     "url": share_url,
                     "share_url": share_url,
                     "path_url": share_url,
@@ -1117,7 +1265,7 @@ class StorageMixin:
         if path.startswith("/share/"):
             raw_share_sub = path[len("/share/"):].strip("/")
             parts = raw_share_sub.split("/")
-            if len(parts) != 2 or parts[1] not in ("upload", "mkdir"):
+            if len(parts) != 2 or parts[1] not in ("upload", "mkdir", "unlock"):
                 self.send_json(404, {"error": "Share endpoint not found", "status": 404})
                 return True
 
@@ -1129,6 +1277,30 @@ class StorageMixin:
             share = get_share_by_id(share_id)
             if not share or share.get("revoked", False):
                 self.send_json(404, {"error": "This share link has been revoked or does not exist", "status": 404})
+                return True
+
+            if action == "unlock":
+                body = self.read_json_body() or {}
+                pin = str(body.get("pin", ""))
+                if not verify_share_pin(share, pin):
+                    self.send_json(401, {"error": "Incorrect PIN or password"})
+                    return True
+                token_val = self._make_share_unlock_token(share)
+                is_https = (self.headers.get("X-Forwarded-Proto", "").lower() == "https") if self.headers else False
+                cookie_hdr = f"ps_share_auth_{share_id}={token_val}; Path=/share/; HttpOnly; SameSite=Lax"
+                if is_https:
+                    cookie_hdr += "; Secure"
+                resp_bytes = json.dumps({"unlocked": True}).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Set-Cookie", cookie_hdr)
+                self.send_header("Content-Length", str(len(resp_bytes)))
+                self.end_headers()
+                self.wfile.write(resp_bytes)
+                return True
+
+            if not self._is_share_unlocked(share):
+                self.send_json(401, {"error": "PIN or password required", "pin_required": True})
                 return True
 
             is_dir_share = bool(share.get("is_dir") or share.get("item_type") == "folder")
@@ -1333,7 +1505,32 @@ class StorageMixin:
                 filename = Path(req_path).name
 
             allow_upload = bool(body.get("allow_upload", False))
-            share_record = create_share(target_node, req_path, filename, is_dir=is_dir, allow_upload=allow_upload)
+            pin_val = body.get("pin")
+            clear_pin = bool(body.get("clear_pin", False))
+            update_only = bool(body.get("update_only", False))
+
+            try:
+                existing = find_active_share(target_node, req_path) if update_only else None
+                if existing and not existing.get("revoked", False):
+                    share_record = update_share_options(
+                        existing["share_id"],
+                        allow_upload=(allow_upload if "allow_upload" in body else None),
+                        pin=pin_val,
+                        clear_pin=clear_pin,
+                    )
+                else:
+                    share_record = create_share(
+                        target_node,
+                        req_path,
+                        filename,
+                        is_dir=is_dir,
+                        allow_upload=allow_upload,
+                        pin=(None if clear_pin else pin_val),
+                    )
+            except ValueError as ve:
+                self.send_json(400, {"error": str(ve)})
+                return True
+
             pub_base = self.get_public_base_url()
             clean_rel = str(target_file.relative_to(STORAGE_ROOT)).replace("\\", "/") if is_local else req_path.replace("\\", "/").strip("/")
             encoded_path = "/".join(urllib.parse.quote(seg) for seg in clean_rel.split("/"))
@@ -1345,6 +1542,7 @@ class StorageMixin:
                 "share_id": share_record["share_id"],
                 "is_dir": is_dir,
                 "allow_upload": bool(share_record.get("allow_upload", False)),
+                "pin_protected": bool(share_record.get("pin_protected", False)),
                 "url": share_url,
                 "share_url": share_url,
                 "path_url": share_url,
