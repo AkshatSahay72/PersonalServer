@@ -652,8 +652,15 @@ class NodeAPIHandler(StorageMixin, HardwareMixin, GatewayMixin, BaseHTTPRequestH
 
         # 2. Static Files (/static/style.css, /static/app.js)
         if path.startswith("/static/"):
-            rel_name = os.path.basename(path)
-            static_file = (STATIC_DIR / rel_name).resolve()
+            rel_subpath = path[len("/static/"):].lstrip("/").replace("\\", "/")
+            try:
+                static_root = STATIC_DIR.resolve()
+                static_file = (static_root / rel_subpath).resolve()
+                static_file.relative_to(static_root)
+            except Exception:
+                self.send_json(403, {"error": "Invalid static path"})
+                return
+            rel_name = static_file.name
             if static_file.exists() and static_file.is_file():
                 content = static_file.read_bytes()
                 content_type = "text/plain"

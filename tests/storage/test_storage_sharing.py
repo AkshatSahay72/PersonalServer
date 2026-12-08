@@ -1221,6 +1221,14 @@ class TestStorageSharing(unittest.TestCase):
         self.assertEqual(usage_status, 200)
         self.assertIn("used_bytes", usage_body)
 
+        # Verify modular static JS assets are served and traversal is blocked
+        for js_ep in ("/static/js/jobs.js", "/static/js/storage.js", "/static/js/live_call.js"):
+            js_st, _, js_bytes, _ = http_request(f"{self.base_url}{js_ep}")
+            self.assertEqual(js_st, 200, f"Static asset {js_ep} must return 200")
+            self.assertGreater(len(js_bytes), 100)
+        trav_st, _, _, _ = http_request(f"{self.base_url}/static/../../etc/passwd")
+        self.assertIn(trav_st, (400, 403, 404))
+
     def test_31_preview_etag_range_and_caching(self):
         """Verify inline preview supports ETag/304, HTTP Range 206, and private cache headers."""
         s, res, _, _ = http_request(
