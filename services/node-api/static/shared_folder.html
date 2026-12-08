@@ -1,269 +1,205 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>PersonalServer — Shared Folder</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/style.css?v=1.8.2" />
   <style>
-    :root {
-      --bg-app: #0b0e14;
-      --bg-surface: #12161f;
-      --bg-surface-hover: #181e29;
-      --bg-card: #141923;
-      --border-subtle: #1e2636;
-      --border-strong: #2c374e;
-      --text-primary: #f1f5f9;
-      --text-secondary: #94a3b8;
-      --text-muted: #64748b;
-      --accent-blue: #3b82f6;
-      --accent-blue-hover: #2563eb;
-      --accent-green: #22c55e;
-      --accent-red: #ef4444;
-      --radius: 8px;
-    }
-    * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
-      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-      background: var(--bg-app);
-      color: var(--text-primary);
+      margin: 0;
       min-height: 100vh;
+      background-color: var(--bg-app, #0d1117);
+      color: var(--text-main, #e6edf3);
       display: flex;
       flex-direction: column;
-    }
-    .mono { font-family: 'JetBrains Mono', monospace; }
-    .top-bar {
-      height: 56px;
-      background: var(--bg-surface);
-      border-bottom: 1px solid var(--border-subtle);
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 0 24px;
-      position: sticky;
-      top: 0;
-      z-index: 20;
-    }
-    .brand {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      font-weight: 700;
-      font-size: 15px;
-      letter-spacing: -0.01em;
-    }
-    .brand-dot {
-      width: 9px;
-      height: 9px;
-      border-radius: 50%;
-      background: var(--accent-blue);
-      box-shadow: 0 0 8px rgba(59, 130, 246, 0.7);
-    }
-    .badge-pill {
-      font-size: 11px;
-      font-weight: 600;
-      padding: 3px 10px;
-      border-radius: 999px;
-      border: 1px solid rgba(59, 130, 246, 0.35);
-      background: rgba(59, 130, 246, 0.12);
-      color: #60a5fa;
-    }
-    .badge-pill.writable {
-      border-color: rgba(34, 197, 94, 0.35);
-      background: rgba(34, 197, 94, 0.12);
-      color: #4ade80;
-    }
-    .container {
-      width: 100%;
-      max-width: 1120px;
-      margin: 24px auto;
-      padding: 0 20px;
-      flex: 1;
-    }
-    .panel {
-      background: var(--bg-card);
-      border: 1px solid var(--border-subtle);
-      border-radius: var(--radius);
       overflow: hidden;
-      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3);
     }
-    .panel-header {
-      padding: 18px 22px;
-      border-bottom: 1px solid var(--border-subtle);
+
+    .share-shell {
       display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 14px;
+      flex-direction: column;
+      height: 100vh;
+      width: 100%;
     }
-    .folder-title-wrap { display: flex; align-items: center; gap: 12px; }
-    .folder-icon { font-size: 26px; }
-    .folder-name { font-size: 18px; font-weight: 600; }
-    .folder-stats { font-size: 12px; color: var(--text-secondary); margin-top: 2px; }
-    .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-    .search-input {
-      background: var(--bg-app);
-      border: 1px solid var(--border-subtle);
-      border-radius: 6px;
-      color: var(--text-primary);
-      padding: 6px 12px;
-      font-size: 13px;
-      width: 210px;
-      outline: none;
-    }
-    .search-input:focus { border-color: var(--accent-blue); }
-    .breadcrumbs {
-      padding: 10px 22px;
-      background: rgba(255, 255, 255, 0.015);
-      border-bottom: 1px solid var(--border-subtle);
-      font-size: 12px;
+
+    .share-topbar {
+      height: var(--topbar-height, 48px);
+      background-color: var(--bg-panel, #0d1117);
+      border-bottom: 1px solid var(--border-color, #21262d);
+      padding: 0 20px;
       display: flex;
-      align-items: center;
-      flex-wrap: wrap;
-      gap: 6px;
-      color: var(--text-secondary);
-    }
-    .crumb { color: var(--text-secondary); text-decoration: none; cursor: pointer; }
-    .crumb:hover { color: var(--text-primary); }
-    .crumb.current { color: var(--text-primary); font-weight: 600; cursor: default; }
-    .btn {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      padding: 7px 13px;
-      border-radius: 6px;
-      font-size: 12px;
-      font-weight: 500;
-      border: 1px solid var(--border-strong);
-      background: var(--bg-surface);
-      color: var(--text-primary);
-      cursor: pointer;
-      text-decoration: none;
-      transition: background 0.15s, border-color 0.15s;
-    }
-    .btn:hover:not(:disabled) { background: var(--bg-surface-hover); border-color: #475569; }
-    .btn:disabled { opacity: 0.4; cursor: not-allowed; }
-    .btn-sm { padding: 5px 10px; font-size: 12px; }
-    .btn-primary { background: var(--accent-blue); border-color: var(--accent-blue); color: #fff; }
-    .btn-primary:hover:not(:disabled) { background: var(--accent-blue-hover); border-color: var(--accent-blue-hover); }
-    .btn-success { background: #16a34a; border-color: #16a34a; color: #fff; }
-    .btn-success:hover:not(:disabled) { background: #15803d; }
-    .upload-banner {
-      display: none;
-      padding: 10px 22px;
-      background: rgba(59, 130, 246, 0.08);
-      border-bottom: 1px solid var(--border-subtle);
-      font-size: 12px;
       align-items: center;
       justify-content: space-between;
       gap: 12px;
+      flex-shrink: 0;
     }
-    table { width: 100%; border-collapse: collapse; }
-    th {
-      text-align: left;
-      padding: 10px 22px;
-      font-size: 11px;
+
+    .share-brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 14px;
       font-weight: 600;
-      text-transform: uppercase;
-      letter-spacing: 0.04em;
-      color: var(--text-muted);
-      border-bottom: 1px solid var(--border-subtle);
-      background: rgba(255, 255, 255, 0.01);
+      color: var(--text-main, #e6edf3);
     }
-    td {
-      padding: 11px 22px;
-      font-size: 13px;
-      border-bottom: 1px solid var(--border-subtle);
-      vertical-align: middle;
+
+    .share-brand .ver {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-muted, #8b949e);
+      font-weight: 400;
     }
-    tr.file-row:hover { background: var(--bg-surface-hover); }
-    .file-cell { display: flex; align-items: center; gap: 10px; }
-    .item-link { color: var(--text-primary); text-decoration: none; font-weight: 500; cursor: pointer; }
-    .item-link:hover { color: #60a5fa; }
-    .cell-muted { color: var(--text-secondary); font-size: 12px; }
-    .actions-cell { text-align: right; white-space: nowrap; }
-    .state-box { padding: 48px 24px; text-align: center; color: var(--text-secondary); font-size: 14px; }
-    .modal-backdrop {
+
+    .share-brand .sub {
+      font-size: 12px;
+      color: var(--text-muted, #8b949e);
+      font-weight: 400;
+    }
+
+    .share-perm-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      font-family: var(--font-mono);
+      padding: 3px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border-color, #21262d);
+      background: var(--bg-input, #161b22);
+      color: var(--text-muted, #8b949e);
+    }
+
+    .share-perm-pill.upload-on {
+      border-color: rgba(46, 160, 67, 0.45);
+      background: rgba(46, 160, 67, 0.12);
+      color: #3fb950;
+    }
+
+    .share-workspace {
+      flex: 1;
+      padding: 16px 20px;
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+
+    .share-workspace .explorer-frame {
+      flex: 1;
+      min-height: 0;
+    }
+
+    .share-workspace .explorer-table-container {
+      max-height: none;
+      flex: 1;
+    }
+
+    .explorer-table td {
+      white-space: nowrap;
+    }
+
+    .explorer-table td.name-col {
+      white-space: normal;
+      word-break: break-word;
+      min-width: 220px;
+    }
+
+    .explorer-table .explorer-row-actions {
+      opacity: 1;
+    }
+
+    .upload-banner {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 8px 14px;
+      background: rgba(46, 160, 67, 0.08);
+      border-bottom: 1px solid var(--border-color, #21262d);
+      font-size: 12px;
+    }
+
+    .upload-banner.visible {
+      display: flex;
+    }
+
+    .upload-progress-track {
+      width: 180px;
+      height: 6px;
+      background: var(--bg-input, #161b22);
+      border-radius: 999px;
+      overflow: hidden;
+      border: 1px solid var(--border-color, #21262d);
+    }
+
+    .upload-progress-fill {
+      height: 100%;
+      width: 0%;
+      background: #2ea043;
+      transition: width 0.15s ease;
+    }
+
+    /* Preview modal matching Storage */
+    .share-preview-backdrop {
       position: fixed;
       inset: 0;
-      background: rgba(0, 0, 0, 0.78);
+      background: rgba(6, 8, 12, 0.88);
       backdrop-filter: blur(4px);
+      z-index: 1000;
       display: none;
       align-items: center;
       justify-content: center;
-      z-index: 100;
       padding: 20px;
     }
-    .modal-frame {
-      background: var(--bg-card);
-      border: 1px solid var(--border-strong);
-      border-radius: 10px;
-      width: 100%;
-      max-width: 960px;
+
+    .share-preview-backdrop.open {
+      display: flex;
+    }
+
+    .share-preview-dialog {
+      background: var(--bg-panel, #0d1117);
+      border: 1px solid var(--border-color, #21262d);
+      border-radius: var(--radius, 6px);
+      width: min(1040px, 95vw);
       max-height: 92vh;
       display: flex;
       flex-direction: column;
       overflow: hidden;
-      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65);
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
     }
-    .modal-header {
-      padding: 14px 18px;
-      border-bottom: 1px solid var(--border-subtle);
+
+    .share-preview-header {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 10px;
-      flex-wrap: wrap;
+      gap: 12px;
+      padding: 10px 14px;
+      background: var(--bg-panel-header, #161b22);
+      border-bottom: 1px solid var(--border-color, #21262d);
     }
-    .modal-title { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 380px; }
-    .modal-body {
-      padding: 18px;
+
+    .share-preview-body {
+      position: relative;
       flex: 1;
-      overflow: auto;
+      min-height: 400px;
       display: flex;
       align-items: center;
       justify-content: center;
-      min-height: 300px;
-      background: #090c12;
-      position: relative;
-    }
-    .modal-body img { max-width: 100%; max-height: 72vh; border-radius: 6px; object-fit: contain; }
-    .modal-body iframe { width: 100%; height: 72vh; border: none; border-radius: 6px; background: #fff; }
-    .modal-body pre {
-      width: 100%;
-      max-height: 70vh;
-      overflow: auto;
       padding: 16px;
-      background: var(--bg-surface);
-      border: 1px solid var(--border-subtle);
-      border-radius: 6px;
-      font-family: 'JetBrains Mono', monospace;
-      font-size: 12px;
-      line-height: 1.5;
-      color: #e2e8f0;
-      white-space: pre-wrap;
-      word-break: break-word;
+      overflow: auto;
+      background: #070a0f;
     }
-    .modal-footer {
-      padding: 12px 18px;
-      border-top: 1px solid var(--border-subtle);
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-    }
-    .nav-arrow-btn {
+
+    .preview-nav-arrow {
       position: absolute;
       top: 50%;
       transform: translateY(-50%);
-      background: rgba(15, 23, 42, 0.8);
-      border: 1px solid var(--border-strong);
-      color: #fff;
-      width: 40px;
-      height: 48px;
-      border-radius: 8px;
+      width: 38px;
+      height: 52px;
+      border-radius: 6px;
+      border: 1px solid var(--border-color, #30363d);
+      background: rgba(13, 17, 23, 0.85);
+      color: var(--text-main, #e6edf3);
       font-size: 18px;
       cursor: pointer;
       display: flex;
@@ -271,464 +207,689 @@
       justify-content: center;
       z-index: 5;
     }
-    .nav-arrow-btn:hover:not(:disabled) { background: rgba(59, 130, 246, 0.85); }
-    .nav-arrow-btn:disabled { opacity: 0.25; cursor: not-allowed; }
-    .nav-arrow-prev { left: 12px; }
-    .nav-arrow-next { right: 12px; }
-    @media (max-width: 680px) {
-      th:nth-child(2), td:nth-child(2), th:nth-child(4), td:nth-child(4) { display: none; }
-      .search-input { width: 140px; }
+
+    .preview-nav-arrow:hover:not(:disabled) {
+      background: var(--bg-active, #1f6feb33);
+      border-color: var(--accent, #58a6ff);
     }
+
+    .preview-nav-arrow:disabled {
+      opacity: 0.25;
+      cursor: not-allowed;
+    }
+
+    .preview-nav-arrow.prev { left: 14px; }
+    .preview-nav-arrow.next { right: 14px; }
   </style>
 </head>
 <body>
-  <header class="top-bar">
-    <div class="brand">
-      <span class="brand-dot"></span>
-      <span>PersonalServer</span>
-      <span id="share-mode-badge" class="badge-pill mono">Read-Only Shared Folder</span>
-    </div>
-    <div class="mono cell-muted" id="header-share-id"></div>
-  </header>
+  <div class="share-shell">
+    <header class="share-topbar">
+      <div class="share-brand">
+        <span>PersonalServer</span>
+        <span class="ver">V1.1</span>
+        <span class="sub" id="topbar-folder-label">Shared Folder</span>
+      </div>
+      <div style="display: flex; align-items: center; gap: 10px;">
+        <span id="share-perm-pill" class="share-perm-pill">Read-Only</span>
+        <span id="share-id-pill" class="mono" style="font-size: 11px; color: var(--text-muted);"></span>
+      </div>
+    </header>
 
-  <main class="container">
-    <div class="panel">
-      <div class="panel-header">
-        <div class="folder-title-wrap">
-          <span class="folder-icon">📁</span>
-          <div>
-            <div class="folder-name" id="folder-name">Shared Folder</div>
-            <div class="folder-stats mono" id="folder-stats">Loading...</div>
+    <main class="share-workspace">
+      <div class="explorer-frame">
+        <div class="explorer-toolbar">
+          <div class="explorer-nav-group-left">
+            <div class="explorer-nav-buttons">
+              <button class="explorer-icon-btn" id="share-back-btn" title="Back" disabled>←</button>
+              <button class="explorer-icon-btn" id="share-forward-btn" title="Forward" disabled>→</button>
+              <button class="explorer-icon-btn" id="share-up-btn" title="Up" disabled>↑</button>
+            </div>
+            <div class="explorer-address-bar">
+              <span class="explorer-bar-icon">📁</span>
+              <div id="share-breadcrumbs" class="storage-breadcrumbs"></div>
+            </div>
+          </div>
+
+          <div class="explorer-nav-group-right">
+            <div class="explorer-search-box">
+              <span class="search-icon">🔍</span>
+              <input type="text" id="share-search-input" placeholder="Search files..." />
+            </div>
+            <button class="explorer-icon-btn" id="share-refresh-btn" title="Refresh">↻</button>
+            <input type="file" id="share-file-input" multiple style="display: none;" />
+            <button class="btn btn-primary btn-sm" id="share-upload-btn" style="display: none;">Upload</button>
+            <button class="btn btn-sm" id="share-mkdir-btn" style="display: none;">New Folder</button>
           </div>
         </div>
-        <div class="toolbar">
-          <input type="text" id="filter-input" class="search-input" placeholder="Search files..." oninput="renderFilteredRows()">
-          <input type="file" id="public-upload-input" multiple style="display:none">
-          <button type="button" id="public-upload-btn" class="btn btn-success" style="display:none;" onclick="document.getElementById('public-upload-input').click()">⬆ Upload Files</button>
-          <button type="button" id="public-mkdir-btn" class="btn" style="display:none;" onclick="createPublicFolder()">+ New Folder</button>
-          <button type="button" class="btn" onclick="loadFolder(currentSubpath)">↻ Refresh</button>
+
+        <div id="upload-banner" class="upload-banner">
+          <span id="upload-status-text" class="mono">Uploading...</span>
+          <div class="upload-progress-track">
+            <div id="upload-progress-fill" class="upload-progress-fill"></div>
+          </div>
+        </div>
+
+        <div class="explorer-main">
+          <div class="explorer-table-container">
+            <table class="explorer-table file-table">
+              <thead>
+                <tr>
+                  <th>NAME</th>
+                  <th>TYPE</th>
+                  <th>SIZE</th>
+                  <th>DATE MODIFIED</th>
+                  <th style="text-align: right;">ACTIONS</th>
+                </tr>
+              </thead>
+              <tbody id="share-tbody">
+                <tr>
+                  <td colspan="5" class="cell-muted" style="text-align: center; padding: 32px;">Loading shared folder...</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="explorer-footer">
+            <span id="share-footer-stats" class="mono">0 files · 0 folders</span>
+            <span class="mono cell-muted" id="share-footer-note">Shared via PersonalServer</span>
+          </div>
         </div>
       </div>
+    </main>
+  </div>
 
-      <div id="upload-progress-banner" class="upload-banner mono">
-        <span id="upload-progress-text">Uploading...</span>
-        <span id="upload-progress-pct">0%</span>
-      </div>
-
-      <div class="breadcrumbs mono" id="breadcrumbs"></div>
-
-      <div id="loading-state" class="state-box mono">Loading shared folder...</div>
-      <div id="error-state" class="state-box" style="display:none;">
-        <div id="error-title" style="font-weight:600;color:var(--accent-red);margin-bottom:6px;">Share Link Unavailable</div>
-        <div id="error-desc" class="cell-muted"></div>
-      </div>
-      <div id="empty-state" class="state-box mono" style="display:none;">This folder is empty.</div>
-
-      <table id="file-table" style="display:none;">
-        <thead>
-          <tr>
-            <th>Name</th>
-            <th>Type</th>
-            <th>Size</th>
-            <th>Modified</th>
-            <th style="text-align:right;">Actions</th>
-          </tr>
-        </thead>
-        <tbody id="file-tbody"></tbody>
-      </table>
-    </div>
-  </main>
-
-  <!-- Preview Modal with Left/Right Navigation -->
-  <div id="preview-modal" class="modal-backdrop" onclick="if(event.target === this) closePreview();">
-    <div class="modal-frame" role="dialog" aria-modal="true">
-      <div class="modal-header">
-        <span class="modal-title mono" id="preview-filename">File Preview</span>
-        <div class="toolbar">
-          <button type="button" class="btn btn-sm" id="modal-prev-btn" onclick="stepPreview(-1)" title="Previous (←)">← Prev</button>
-          <span class="mono cell-muted" id="modal-counter" style="font-size:11px;">0 / 0</span>
-          <button type="button" class="btn btn-sm" id="modal-next-btn" onclick="stepPreview(1)" title="Next (→)">Next →</button>
-          <a href="#" id="preview-download-btn" class="btn btn-sm btn-primary" download>Download</a>
-          <button type="button" class="btn btn-sm" onclick="closePreview()">✕</button>
+  <!-- Preview Modal -->
+  <div id="share-preview-backdrop" class="share-preview-backdrop preview-modal">
+    <div class="share-preview-dialog">
+      <div class="share-preview-header">
+        <div style="display: flex; align-items: center; gap: 10px; min-width: 0;">
+          <strong id="preview-title" class="mono" style="font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">Preview</strong>
+          <span id="preview-counter" class="mono cell-muted" style="font-size: 11px;"></span>
+        </div>
+        <div style="display: flex; align-items: center; gap: 6px;">
+          <button id="preview-prev-btn" class="btn btn-sm" title="Previous (Left Arrow)">← Prev</button>
+          <button id="preview-next-btn" class="btn btn-sm" title="Next (Right Arrow)">Next →</button>
+          <a id="preview-download-btn" class="btn btn-sm btn-primary" href="#" download>Download</a>
+          <button id="preview-close-btn" class="btn btn-sm">✕</button>
         </div>
       </div>
-      <div class="modal-body" id="preview-body">
-        <button type="button" class="nav-arrow-btn nav-arrow-prev" id="overlay-prev-btn" onclick="stepPreview(-1)" title="Previous (←)">‹</button>
-        <div id="preview-stage" style="width:100%;display:flex;align-items:center;justify-content:center;"></div>
-        <button type="button" class="nav-arrow-btn nav-arrow-next" id="overlay-next-btn" onclick="stepPreview(1)" title="Next (→)">›</button>
-      </div>
-      <div class="modal-footer">
-        <span class="mono cell-muted" id="preview-meta">Use ← / → keys to navigate</span>
-        <button type="button" class="btn btn-sm" onclick="closePreview()">Close</button>
+      <div id="preview-body" class="share-preview-body">
+        <button id="preview-overlay-prev" class="preview-nav-arrow prev" title="Previous">‹</button>
+        <div id="preview-stage" style="display: flex; align-items: center; justify-content: center; width: 100%; height: 100%;"></div>
+        <button id="preview-overlay-next" class="preview-nav-arrow next" title="Next">›</button>
       </div>
     </div>
   </div>
 
   <script>
-    const shareRecord = window.__SHARE_RECORD__ || {};
-    const pathParts = window.location.pathname.split("/").filter(Boolean);
-    const shareId = shareRecord.share_id || (pathParts[1] || "");
-    const allowUpload = !!shareRecord.allow_upload;
-    const CHUNK_SIZE = 90 * 1024 * 1024;
+    const rec = window.__SHARE_RECORD__ || {};
+    const shareId = rec.share_id || "";
+    const shareRootName = rec.filename || "Shared Folder";
+    const allowUpload = Boolean(rec.allow_upload);
+    const usePathRouting = window.location.pathname.startsWith("/share/") && shareId && !window.location.pathname.includes(shareId);
+    const baseApiPrefix = usePathRouting
+      ? window.location.pathname.replace(/\/+$/, "")
+      : `/share/${encodeURIComponent(shareId)}`;
 
     let currentSubpath = "";
-    let rootFolderName = shareRecord.folder_name || "Shared Folder";
+    let pathHistory = [""];
+    let historyIndex = 0;
     let allItems = [];
-    let previewableFiles = [];
+    let previewableItems = [];
     let currentPreviewIdx = -1;
+    let selectedItemName = null;
 
-    if (allowUpload) {
-      const badge = document.getElementById("share-mode-badge");
-      badge.textContent = "Collaborative Upload Enabled";
-      badge.classList.add("writable");
-      document.getElementById("public-upload-btn").style.display = "inline-flex";
-      document.getElementById("public-mkdir-btn").style.display = "inline-flex";
+    // Initialize topbar & permission controls
+    document.getElementById("topbar-folder-label").textContent = shareRootName;
+    if (shareId) {
+      document.getElementById("share-id-pill").textContent = `Share: ${shareId.slice(0, 10)}...`;
     }
-    document.getElementById("header-share-id").textContent = shareId ? `Share: ${shareId.slice(0, 10)}...` : "";
-
-    function escapeHtml(str) {
-      return String(str || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+    const permPill = document.getElementById("share-perm-pill");
+    if (allowUpload) {
+      permPill.textContent = "● Upload Enabled";
+      permPill.classList.add("upload-on");
+      document.getElementById("share-upload-btn").style.display = "inline-flex";
+      document.getElementById("share-mkdir-btn").style.display = "inline-flex";
+      document.getElementById("share-footer-note").textContent = "Collaborative upload enabled (90 MB batches)";
+    } else {
+      permPill.textContent = "Read-Only";
     }
 
     function formatBytes(bytes) {
-      if (!bytes || bytes === 0) return "0 B";
-      const k = 1024, sizes = ["B", "KB", "MB", "GB", "TB"];
-      const i = Math.floor(Math.log(bytes) / Math.log(k));
-      return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + " " + sizes[i];
+      if (bytes === null || bytes === undefined || bytes === 0) return "0 B";
+      const units = ["B", "KB", "MB", "GB", "TB"];
+      const i = Math.floor(Math.log(bytes) / Math.log(1024));
+      return `${(bytes / Math.pow(1024, i)).toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
     }
 
-    function formatDate(iso) {
-      if (!iso) return "--";
-      const d = new Date(iso);
-      return isNaN(d.getTime()) ? iso : d.toLocaleString();
+    function formatDateIST(val) {
+      if (!val) return "-";
+      const d = new Date(val);
+      if (isNaN(d.getTime())) return String(val);
+      return d.toLocaleString("en-GB", {
+        timeZone: "Asia/Kolkata",
+        day: "2-digit",
+        month: "short",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        hour12: true
+      }) + " IST";
     }
 
-    function getFileIcon(name, isDir) {
-      if (isDir) return "📁";
-      const ext = (name.split(".").pop() || "").toLowerCase();
-      if (["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "ico"].includes(ext)) return "🖼️";
-      if (["mp4", "webm", "mov", "mkv", "ogv"].includes(ext)) return "🎬";
-      if (["mp3", "wav", "ogg", "m4a", "flac", "aac"].includes(ext)) return "🎵";
+    function getExt(name) {
+      const idx = name.lastIndexOf(".");
+      return idx >= 0 ? name.slice(idx + 1).toLowerCase() : "";
+    }
+
+    function getFriendlyType(item) {
+      if (item.is_dir) return "Folder";
+      const ext = getExt(item.name);
+      const map = {
+        pdf: "PDF Document",
+        doc: "Word Document",
+        docx: "Word Document",
+        ppt: "PowerPoint",
+        pptx: "PowerPoint",
+        xls: "Excel Sheet",
+        xlsx: "Excel Sheet",
+        csv: "CSV File",
+        txt: "Text Document",
+        md: "Markdown File",
+        json: "JSON File",
+        xml: "XML File",
+        log: "Log File",
+        py: "Python Script",
+        js: "JavaScript",
+        ts: "TypeScript",
+        html: "HTML File",
+        css: "CSS Stylesheet",
+        jpg: "JPEG Image",
+        jpeg: "JPEG Image",
+        png: "PNG Image",
+        gif: "GIF Image",
+        webp: "WebP Image",
+        svg: "SVG Vector",
+        mp4: "MP4 Video",
+        webm: "WebM Video",
+        mov: "MOV Video",
+        mp3: "MP3 Audio",
+        wav: "WAV Audio",
+        ogg: "OGG Audio",
+        m4a: "M4A Audio",
+        zip: "ZIP Archive",
+        tar: "TAR Archive",
+        gz: "GZIP Archive",
+        apk: "Android APK"
+      };
+      if (map[ext]) return map[ext];
+      return ext ? `${ext.toUpperCase()} File` : "File";
+    }
+
+    function getFileIcon(item) {
+      if (item.is_dir) return "📁";
+      const ext = getExt(item.name);
+      if (["jpg", "jpeg", "png", "gif", "webp", "bmp", "svg"].includes(ext)) return "🖼️";
+      if (["mp4", "webm", "mov", "mkv"].includes(ext)) return "🎬";
+      if (["mp3", "wav", "ogg", "m4a", "flac"].includes(ext)) return "🎵";
       if (ext === "pdf") return "📕";
-      if (["py", "js", "ts", "html", "css", "json", "md", "txt", "log", "sh", "yml", "yaml", "xml", "csv"].includes(ext)) return "📝";
+      if (["zip", "tar", "gz", "rar", "7z"].includes(ext)) return "📦";
+      if (["py", "js", "ts", "json", "html", "css", "sh", "md", "txt", "csv", "log", "yml", "yaml"].includes(ext)) return "📄";
       return "📄";
     }
 
-    function isPreviewable(name) {
-      const ext = (name.split(".").pop() || "").toLowerCase();
-      return [
-        "png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "ico",
-        "mp4", "webm", "mov", "mkv", "ogv",
-        "mp3", "wav", "ogg", "m4a", "flac", "aac",
-        "pdf",
-        "txt", "md", "markdown", "json", "csv", "log", "py", "js", "ts", "html", "htm", "css", "sh", "yml", "yaml", "xml", "ini", "conf", "env", "sql", "java"
-      ].includes(ext);
+    function getPreviewKind(filename) {
+      const ext = getExt(filename);
+      if (["jpg", "jpeg", "png", "gif", "webp", "bmp", "svg", "ico"].includes(ext)) return "image";
+      if (["mp4", "webm", "mov"].includes(ext)) return "video";
+      if (["mp3", "wav", "ogg", "m4a"].includes(ext)) return "audio";
+      if (ext === "pdf") return "pdf";
+      if (["txt", "md", "json", "log", "csv", "py", "js", "ts", "html", "css", "sh", "yml", "yaml", "xml", "ini", "conf"].includes(ext)) return "text";
+      return null;
+    }
+
+    function buildSubUrl(endpoint, subpath) {
+      const q = subpath ? `?subpath=${encodeURIComponent(subpath)}` : "";
+      if (usePathRouting) {
+        if (endpoint === "list") return `/share/${encodeURIComponent(shareId)}/list${q}`;
+        if (endpoint === "file") return `/share/${encodeURIComponent(shareId)}/file${q}`;
+        if (endpoint === "download") return `/share/${encodeURIComponent(shareId)}/download${q}`;
+      }
+      return `${baseApiPrefix}/${endpoint}${q}`;
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
+    function updateNavButtons() {
+      document.getElementById("share-back-btn").disabled = historyIndex <= 0;
+      document.getElementById("share-forward-btn").disabled = historyIndex >= pathHistory.length - 1;
+      document.getElementById("share-up-btn").disabled = !currentSubpath;
     }
 
     function renderBreadcrumbs() {
-      const container = document.getElementById("breadcrumbs");
-      let html = `<a class="crumb ${!currentSubpath ? 'current' : ''}" data-sub="">${escapeHtml(rootFolderName)}</a>`;
-      if (currentSubpath) {
-        let acc = "";
-        const parts = currentSubpath.split("/").filter(Boolean);
-        parts.forEach((part, idx) => {
-          acc = acc ? `${acc}/${part}` : part;
-          const isLast = idx === parts.length - 1;
-          html += `<span>/</span>`;
-          if (isLast) {
-            html += `<span class="crumb current">${escapeHtml(part)}</span>`;
-          } else {
-            html += `<a class="crumb" data-sub="${escapeHtml(acc)}">${escapeHtml(part)}</a>`;
-          }
-        });
-      }
-      container.innerHTML = html;
-      container.querySelectorAll("a.crumb").forEach(a => {
-        a.addEventListener("click", () => loadFolder(a.getAttribute("data-sub") || ""));
+      const el = document.getElementById("share-breadcrumbs");
+      const parts = currentSubpath ? currentSubpath.split("/").filter(Boolean) : [];
+      el.innerHTML = "";
+
+      const rootSpan = document.createElement("span");
+      rootSpan.className = `crumb ${parts.length === 0 ? "current" : ""}`;
+      rootSpan.textContent = `/ ${shareRootName}`;
+      rootSpan.addEventListener("click", () => loadFolder("", true));
+      el.appendChild(rootSpan);
+
+      let acc = "";
+      parts.forEach((part, idx) => {
+        const sep = document.createElement("span");
+        sep.className = "cell-muted";
+        sep.textContent = ">";
+        el.appendChild(sep);
+
+        acc = acc ? `${acc}/${part}` : part;
+        const target = acc;
+        const span = document.createElement("span");
+        const isLast = idx === parts.length - 1;
+        span.className = `crumb ${isLast ? "current" : ""}`;
+        span.textContent = part;
+        if (!isLast) {
+          span.addEventListener("click", () => loadFolder(target, true));
+        }
+        el.appendChild(span);
       });
     }
 
-    function renderFilteredRows() {
-      const q = (document.getElementById("filter-input").value || "").toLowerCase();
-      const filtered = q ? allItems.filter(it => (it.name || "").toLowerCase().includes(q)) : allItems;
-      const tbody = document.getElementById("file-tbody");
-      const table = document.getElementById("file-table");
-      const empty = document.getElementById("empty-state");
+    async function loadFolder(subpath = "", pushHistory = true) {
+      if (pushHistory && subpath !== currentSubpath) {
+        pathHistory = pathHistory.slice(0, historyIndex + 1);
+        pathHistory.push(subpath);
+        historyIndex = pathHistory.length - 1;
+      }
+      currentSubpath = subpath;
+      selectedItemName = null;
+      updateNavButtons();
+      renderBreadcrumbs();
 
-      previewableFiles = filtered.filter(it => !it.is_dir && isPreviewable(it.name)).map(it => ({
-        name: it.name,
-        sub: currentSubpath ? `${currentSubpath}/${it.name}` : it.name
-      }));
+      const tbody = document.getElementById("share-tbody");
+      tbody.innerHTML = `<tr><td colspan="5" class="cell-muted" style="text-align: center; padding: 32px;">Loading shared folder...</td></tr>`;
 
+      try {
+        const res = await fetch(buildSubUrl("list", subpath));
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        allItems = (data.items || []).sort((a, b) => {
+          if (a.is_dir !== b.is_dir) return a.is_dir ? -1 : 1;
+          return a.name.localeCompare(b.name);
+        });
+        renderItems();
+      } catch (err) {
+        tbody.innerHTML = `<tr><td colspan="5" style="text-align: center; padding: 32px; color: #f85149;">Failed to load folder: ${escapeHtml(err.message)}</td></tr>`;
+      }
+    }
+
+    function renderItems() {
+      const q = (document.getElementById("share-search-input").value || "").trim().toLowerCase();
+      const filtered = q ? allItems.filter(it => it.name.toLowerCase().includes(q)) : allItems;
+
+      const foldersCount = filtered.filter(i => i.is_dir).length;
+      const filesCount = filtered.length - foldersCount;
+      document.getElementById("share-footer-stats").textContent =
+        `${filesCount} ${filesCount === 1 ? "file" : "files"} · ${foldersCount} ${foldersCount === 1 ? "folder" : "folders"}`;
+
+      previewableItems = filtered.filter(it => !it.is_dir && getPreviewKind(it.name) !== null);
+
+      const tbody = document.getElementById("share-tbody");
       if (filtered.length === 0) {
-        table.style.display = "none";
-        empty.style.display = "block";
+        tbody.innerHTML = `<tr><td colspan="5" class="cell-muted" style="text-align: center; padding: 36px;">${q ? "No matching files." : "This folder is empty."}</td></tr>`;
         return;
       }
-      empty.style.display = "none";
-      table.style.display = "table";
+
       tbody.innerHTML = "";
-
       filtered.forEach(item => {
+        const itemRel = currentSubpath ? `${currentSubpath}/${item.name}` : item.name;
         const tr = document.createElement("tr");
-        tr.className = "file-row";
-        const fullSub = currentSubpath ? `${currentSubpath}/${item.name}` : item.name;
-        const downloadUrl = `/share/${encodeURIComponent(shareId)}/download?subpath=${encodeURIComponent(fullSub)}`;
+        tr.className = `explorer-row ${selectedItemName === item.name ? "selected" : ""}`;
 
+        tr.addEventListener("click", () => {
+          selectedItemName = item.name;
+          tbody.querySelectorAll("tr").forEach(r => r.classList.remove("selected"));
+          tr.classList.add("selected");
+        });
+
+        tr.addEventListener("dblclick", () => {
+          if (item.is_dir) {
+            loadFolder(itemRel, true);
+          } else if (getPreviewKind(item.name)) {
+            openPreviewByRel(itemRel);
+          } else {
+            window.location.href = buildSubUrl("download", itemRel);
+          }
+        });
+
+        // Name cell
         const tdName = document.createElement("td");
-        const cell = document.createElement("div");
-        cell.className = "file-cell";
+        tdName.className = "name-col";
+        const nameWrap = document.createElement("div");
+        nameWrap.className = "file-name-cell";
         const iconSpan = document.createElement("span");
-        iconSpan.textContent = getFileIcon(item.name, item.is_dir);
-        cell.appendChild(iconSpan);
+        iconSpan.className = "file-icon";
+        iconSpan.textContent = getFileIcon(item);
+        nameWrap.appendChild(iconSpan);
 
-        const link = document.createElement("a");
-        link.className = "item-link";
-        link.textContent = item.name;
         if (item.is_dir) {
-          link.addEventListener("click", () => loadFolder(fullSub));
-        } else if (isPreviewable(item.name)) {
-          link.addEventListener("click", () => openPreviewBySub(fullSub, item.name));
+          const link = document.createElement("a");
+          link.href = "javascript:void(0)";
+          link.className = "mono";
+          link.style.fontWeight = "500";
+          link.textContent = item.name;
+          link.addEventListener("click", (e) => {
+            e.stopPropagation();
+            loadFolder(itemRel, true);
+          });
+          nameWrap.appendChild(link);
+        } else {
+          const span = document.createElement("span");
+          span.className = "mono";
+          span.textContent = item.name;
+          nameWrap.appendChild(span);
         }
-        cell.appendChild(link);
-        tdName.appendChild(cell);
+        tdName.appendChild(nameWrap);
 
+        // Type cell
         const tdType = document.createElement("td");
         tdType.className = "cell-muted";
-        tdType.textContent = item.is_dir ? "Folder" : (item.mime || "File");
+        tdType.textContent = getFriendlyType(item);
 
+        // Size cell
         const tdSize = document.createElement("td");
         tdSize.className = "mono cell-muted";
-        tdSize.textContent = item.is_dir ? "--" : formatBytes(item.size);
+        tdSize.textContent = item.is_dir ? "-" : formatBytes(item.size_bytes);
 
+        // Modified cell
         const tdMod = document.createElement("td");
         tdMod.className = "mono cell-muted";
-        tdMod.textContent = formatDate(item.modified);
+        tdMod.textContent = formatDateIST(item.modified);
 
+        // Actions cell
         const tdAct = document.createElement("td");
-        tdAct.className = "actions-cell";
+        tdAct.style.textAlign = "right";
+        const actWrap = document.createElement("div");
+        actWrap.className = "explorer-row-actions";
+
         if (item.is_dir) {
           const openBtn = document.createElement("button");
           openBtn.className = "btn btn-sm";
           openBtn.textContent = "Open";
-          openBtn.addEventListener("click", () => loadFolder(fullSub));
-          tdAct.appendChild(openBtn);
+          openBtn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            loadFolder(itemRel, true);
+          });
+          actWrap.appendChild(openBtn);
         } else {
-          if (isPreviewable(item.name)) {
+          if (getPreviewKind(item.name)) {
             const prevBtn = document.createElement("button");
-            prevBtn.className = "btn btn-sm btn-primary";
+            prevBtn.className = "btn btn-sm";
             prevBtn.textContent = "Preview";
-            prevBtn.style.marginRight = "6px";
-            prevBtn.addEventListener("click", () => openPreviewBySub(fullSub, item.name));
-            tdAct.appendChild(prevBtn);
+            prevBtn.addEventListener("click", (e) => {
+              e.stopPropagation();
+              openPreviewByRel(itemRel);
+            });
+            actWrap.appendChild(prevBtn);
           }
           const dlLink = document.createElement("a");
           dlLink.className = "btn btn-sm";
-          dlLink.href = downloadUrl;
-          dlLink.setAttribute("download", item.name);
           dlLink.textContent = "Download";
-          tdAct.appendChild(dlLink);
+          dlLink.href = buildSubUrl("download", itemRel);
+          dlLink.setAttribute("download", item.name);
+          dlLink.addEventListener("click", (e) => e.stopPropagation());
+          actWrap.appendChild(dlLink);
         }
 
-        tr.append(tdName, tdType, tdSize, tdMod, tdAct);
+        tdAct.appendChild(actWrap);
+        tr.appendChild(tdName);
+        tr.appendChild(tdType);
+        tr.appendChild(tdSize);
+        tr.appendChild(tdMod);
+        tr.appendChild(tdAct);
         tbody.appendChild(tr);
       });
     }
 
-    async function loadFolder(subpath = "") {
-      const loading = document.getElementById("loading-state");
-      const error = document.getElementById("error-state");
-      const empty = document.getElementById("empty-state");
-      const table = document.getElementById("file-table");
-
-      loading.style.display = "block";
-      error.style.display = "none";
-      empty.style.display = "none";
-      table.style.display = "none";
-
-      try {
-        const query = subpath ? `?subpath=${encodeURIComponent(subpath)}` : "";
-        const res = await fetch(`/share/${encodeURIComponent(shareId)}/list${query}`);
-        if (!res.ok) throw new Error(`Failed to load shared folder (HTTP ${res.status})`);
-        const data = await res.json();
-        currentSubpath = data.current_subpath || "";
-        rootFolderName = data.folder_name || rootFolderName;
-        document.getElementById("folder-name").textContent = rootFolderName;
-        allItems = data.items || [];
-        document.getElementById("folder-stats").textContent = `${allItems.length} item${allItems.length === 1 ? "" : "s"}`;
-        renderBreadcrumbs();
-        loading.style.display = "none";
-        renderFilteredRows();
-      } catch (err) {
-        loading.style.display = "none";
-        error.style.display = "block";
-        document.getElementById("error-desc").textContent = err.message || "Share link unavailable.";
-      }
+    function openPreviewByRel(relPath) {
+      const idx = previewableItems.findIndex(it => {
+        const itRel = currentSubpath ? `${currentSubpath}/${it.name}` : it.name;
+        return itRel === relPath;
+      });
+      if (idx < 0) return;
+      showPreviewAtIndex(idx);
     }
 
-    function prefetchNeighbor(idx) {
-      const imgExts = new Set(["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico"]);
-      [-1, 1].forEach(d => {
-        const entry = previewableFiles[idx + d];
-        if (!entry) return;
-        const ext = (entry.name.split(".").pop() || "").toLowerCase();
-        if (imgExts.has(ext)) {
-          const img = new Image();
-          img.src = `/share/${encodeURIComponent(shareId)}/file?subpath=${encodeURIComponent(entry.sub)}`;
+    function prefetchNeighbors(idx) {
+      [idx - 1, idx + 1].forEach(n => {
+        if (n >= 0 && n < previewableItems.length) {
+          const neighbor = previewableItems[n];
+          if (getPreviewKind(neighbor.name) === "image") {
+            const rel = currentSubpath ? `${currentSubpath}/${neighbor.name}` : neighbor.name;
+            const img = new Image();
+            img.src = buildSubUrl("file", rel);
+          }
         }
       });
     }
 
-    function stepPreview(delta) {
-      const next = currentPreviewIdx + delta;
-      if (next >= 0 && next < previewableFiles.length) {
-        const entry = previewableFiles[next];
-        openPreviewBySub(entry.sub, entry.name);
-      }
-    }
+    async function showPreviewAtIndex(idx) {
+      if (idx < 0 || idx >= previewableItems.length) return;
+      currentPreviewIdx = idx;
+      const item = previewableItems[idx];
+      const rel = currentSubpath ? `${currentSubpath}/${item.name}` : item.name;
+      const fileUrl = buildSubUrl("file", rel);
+      const dlUrl = buildSubUrl("download", rel);
+      const kind = getPreviewKind(item.name);
 
-    async function openPreviewBySub(sub, name) {
-      currentPreviewIdx = previewableFiles.findIndex(f => f.sub === sub);
-      const modal = document.getElementById("preview-modal");
-      const title = document.getElementById("preview-filename");
-      const stage = document.getElementById("preview-stage");
+      document.getElementById("preview-title").textContent = item.name;
+      document.getElementById("preview-counter").textContent = `(${idx + 1} / ${previewableItems.length})`;
       const dlBtn = document.getElementById("preview-download-btn");
-      const counter = document.getElementById("modal-counter");
-      const hasMulti = previewableFiles.length > 1 && currentPreviewIdx !== -1;
+      dlBtn.href = dlUrl;
+      dlBtn.setAttribute("download", item.name);
 
-      ["modal-prev-btn", "overlay-prev-btn"].forEach(id => {
-        const el = document.getElementById(id);
-        el.style.display = hasMulti ? "inline-flex" : "none";
-        el.disabled = currentPreviewIdx <= 0;
-      });
-      ["modal-next-btn", "overlay-next-btn"].forEach(id => {
-        const el = document.getElementById(id);
-        el.style.display = hasMulti ? "inline-flex" : "none";
-        el.disabled = currentPreviewIdx >= previewableFiles.length - 1;
-      });
-      counter.style.display = hasMulti ? "inline-block" : "none";
-      counter.textContent = hasMulti ? `${currentPreviewIdx + 1} / ${previewableFiles.length}` : "";
-      if (hasMulti) prefetchNeighbor(currentPreviewIdx);
+      const hasPrev = idx > 0;
+      const hasNext = idx < previewableItems.length - 1;
+      document.getElementById("preview-prev-btn").disabled = !hasPrev;
+      document.getElementById("preview-next-btn").disabled = !hasNext;
+      document.getElementById("preview-overlay-prev").disabled = !hasPrev;
+      document.getElementById("preview-overlay-next").disabled = !hasNext;
 
-      title.textContent = name;
-      const fileUrl = `/share/${encodeURIComponent(shareId)}/file?subpath=${encodeURIComponent(sub)}`;
-      dlBtn.href = `/share/${encodeURIComponent(shareId)}/download?subpath=${encodeURIComponent(sub)}`;
-      dlBtn.setAttribute("download", name);
+      const stage = document.getElementById("preview-stage");
+      stage.innerHTML = `<span class="mono cell-muted">Loading preview...</span>`;
+      document.getElementById("share-preview-backdrop").classList.add("open");
 
-      const ext = (name.split(".").pop() || "").toLowerCase();
-      stage.innerHTML = "<div class='mono cell-muted'>Loading preview...</div>";
-      modal.style.display = "flex";
-
-      if (["jpg", "jpeg", "png", "gif", "webp", "bmp", "ico"].includes(ext)) {
+      if (kind === "image") {
         const img = document.createElement("img");
         img.src = fileUrl;
-        img.alt = name;
-        img.onerror = () => { stage.innerHTML = "<div class='mono cell-muted'>Failed to load image.</div>"; };
+        img.alt = item.name;
+        img.style.maxWidth = "100%";
+        img.style.maxHeight = "76vh";
+        img.style.objectFit = "contain";
+        img.style.borderRadius = "4px";
         stage.innerHTML = "";
         stage.appendChild(img);
-      } else if (ext === "pdf") {
-        stage.innerHTML = `<iframe src="${fileUrl}" title="${escapeHtml(name)}"></iframe>`;
-      } else if (["mp4", "webm", "mov", "mkv", "ogv"].includes(ext)) {
-        stage.innerHTML = `<video controls autoplay style="max-width:100%;max-height:70vh;border-radius:6px;" src="${fileUrl}"></video>`;
-      } else if (["mp3", "wav", "ogg", "m4a", "flac", "aac"].includes(ext)) {
-        stage.innerHTML = `<audio controls autoplay style="width:100%;max-width:520px;" src="${fileUrl}"></audio>`;
-      } else {
+      } else if (kind === "video") {
+        const vid = document.createElement("video");
+        vid.src = fileUrl;
+        vid.controls = true;
+        vid.autoplay = true;
+        vid.style.maxWidth = "100%";
+        vid.style.maxHeight = "76vh";
+        stage.innerHTML = "";
+        stage.appendChild(vid);
+      } else if (kind === "audio") {
+        const aud = document.createElement("audio");
+        aud.src = fileUrl;
+        aud.controls = true;
+        aud.autoplay = true;
+        aud.style.width = "min(480px, 90%)";
+        stage.innerHTML = "";
+        stage.appendChild(aud);
+      } else if (kind === "pdf") {
+        const iframe = document.createElement("iframe");
+        iframe.src = fileUrl;
+        iframe.style.width = "100%";
+        iframe.style.height = "76vh";
+        iframe.style.border = "none";
+        iframe.style.borderRadius = "4px";
+        stage.innerHTML = "";
+        stage.appendChild(iframe);
+      } else if (kind === "text") {
         try {
-          const resp = await fetch(fileUrl);
-          if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-          const text = await resp.text();
+          const res = await fetch(fileUrl);
+          const text = await res.text();
           const pre = document.createElement("pre");
+          pre.className = "mono";
+          pre.style.width = "100%";
+          pre.style.maxHeight = "76vh";
+          pre.style.overflow = "auto";
+          pre.style.margin = "0";
+          pre.style.padding = "16px";
+          pre.style.fontSize = "12px";
+          pre.style.lineHeight = "1.5";
+          pre.style.background = "var(--bg-panel, #0d1117)";
+          pre.style.border = "1px solid var(--border-color, #21262d)";
+          pre.style.borderRadius = "6px";
           pre.textContent = text;
           stage.innerHTML = "";
           stage.appendChild(pre);
-        } catch (e) {
-          stage.innerHTML = `<div class='mono cell-muted'>Failed to load preview: ${escapeHtml(e.message)}</div>`;
+        } catch (err) {
+          stage.innerHTML = `<span class="mono" style="color: #f85149;">Unable to preview text: ${escapeHtml(err.message)}</span>`;
         }
       }
+      prefetchNeighbors(idx);
     }
 
     function closePreview() {
-      document.getElementById("preview-modal").style.display = "none";
+      document.getElementById("share-preview-backdrop").classList.remove("open");
       document.getElementById("preview-stage").innerHTML = "";
+      currentPreviewIdx = -1;
     }
 
-    document.getElementById("public-upload-input")?.addEventListener("change", async (e) => {
-      const files = Array.from(e.target.files || []);
-      e.target.value = "";
-      if (!files.length || !allowUpload) return;
-
-      const banner = document.getElementById("upload-progress-banner");
-      const txt = document.getElementById("upload-progress-text");
-      const pctEl = document.getElementById("upload-progress-pct");
-      banner.style.display = "flex";
-
-      const totalBytes = files.reduce((s, f) => s + (f.size || 0), 0);
-      let doneBytes = 0;
-
-      for (let i = 0; i < files.length; i++) {
-        const f = files[i];
-        const totalChunks = f.size > CHUNK_SIZE ? Math.ceil(f.size / CHUNK_SIZE) : 1;
-        const uploadId = totalChunks > 1 ? `${Date.now()}_${Math.random().toString(36).slice(2, 8)}` : "";
-        for (let c = 0; c < totalChunks; c++) {
-          const start = c * CHUNK_SIZE;
-          const end = Math.min(f.size, start + CHUNK_SIZE);
-          const blob = totalChunks > 1 ? f.slice(start, end) : f;
-          const pct = totalBytes > 0 ? Math.round((doneBytes / totalBytes) * 100) : 0;
-          txt.textContent = totalChunks > 1
-            ? `Uploading ${f.name} (batch ${c + 1}/${totalChunks}, 90 MB max)...`
-            : `Uploading ${f.name} (${i + 1}/${files.length})...`;
-          pctEl.textContent = `${pct}%`;
-
-          const fd = new FormData();
-          fd.append("file", blob, f.name);
-          let url = `/share/${encodeURIComponent(shareId)}/upload?subpath=${encodeURIComponent(currentSubpath)}`;
-          if (totalChunks > 1) {
-            url += `&upload_id=${encodeURIComponent(uploadId)}&chunk_index=${c}&total_chunks=${totalChunks}`;
-          }
-          const resp = await fetch(url, { method: "POST", body: fd });
-          if (!resp.ok) {
-            const err = await resp.json().catch(() => ({}));
-            alert(`Upload failed for ${f.name}: ${err.error || resp.status}`);
-            banner.style.display = "none";
-            loadFolder(currentSubpath);
-            return;
-          }
-          doneBytes += (end - start);
-        }
+    // Navigation & Toolbar Events
+    document.getElementById("share-back-btn").addEventListener("click", () => {
+      if (historyIndex > 0) {
+        historyIndex--;
+        loadFolder(pathHistory[historyIndex], false);
       }
-      pctEl.textContent = "100%";
-      txt.textContent = `Uploaded ${files.length} file(s)!`;
-      setTimeout(() => { banner.style.display = "none"; }, 1500);
-      loadFolder(currentSubpath);
     });
-
-    async function createPublicFolder() {
-      if (!allowUpload) return;
-      const name = prompt("Enter new folder name:");
-      if (!name || !name.trim()) return;
-      const resp = await fetch(`/share/${encodeURIComponent(shareId)}/mkdir?subpath=${encodeURIComponent(currentSubpath)}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: name.trim() })
-      });
-      if (!resp.ok) {
-        const err = await resp.json().catch(() => ({}));
-        alert(`Failed to create folder: ${err.error || resp.status}`);
-        return;
+    document.getElementById("share-forward-btn").addEventListener("click", () => {
+      if (historyIndex < pathHistory.length - 1) {
+        historyIndex++;
+        loadFolder(pathHistory[historyIndex], false);
       }
-      loadFolder(currentSubpath);
-    }
+    });
+    document.getElementById("share-up-btn").addEventListener("click", () => {
+      if (!currentSubpath) return;
+      const parts = currentSubpath.split("/").filter(Boolean);
+      parts.pop();
+      loadFolder(parts.join("/"), true);
+    });
+    document.getElementById("share-refresh-btn").addEventListener("click", () => loadFolder(currentSubpath, false));
+    document.getElementById("share-search-input").addEventListener("input", renderItems);
 
-    window.addEventListener("keydown", (e) => {
-      const modal = document.getElementById("preview-modal");
+    // Preview Navigation Events
+    document.getElementById("preview-prev-btn").addEventListener("click", () => showPreviewAtIndex(currentPreviewIdx - 1));
+    document.getElementById("preview-next-btn").addEventListener("click", () => showPreviewAtIndex(currentPreviewIdx + 1));
+    document.getElementById("preview-overlay-prev").addEventListener("click", () => showPreviewAtIndex(currentPreviewIdx - 1));
+    document.getElementById("preview-overlay-next").addEventListener("click", () => showPreviewAtIndex(currentPreviewIdx + 1));
+    document.getElementById("preview-close-btn").addEventListener("click", closePreview);
+    document.getElementById("share-preview-backdrop").addEventListener("click", (e) => {
+      if (e.target.id === "share-preview-backdrop") closePreview();
+    });
+    document.addEventListener("keydown", (e) => {
+      if (!document.getElementById("share-preview-backdrop").classList.contains("open")) return;
       if (e.key === "Escape") closePreview();
-      if (modal.style.display === "flex") {
-        if (e.key === "ArrowLeft") { e.preventDefault(); stepPreview(-1); }
-        if (e.key === "ArrowRight") { e.preventDefault(); stepPreview(1); }
-      }
+      else if (e.key === "ArrowLeft") showPreviewAtIndex(currentPreviewIdx - 1);
+      else if (e.key === "ArrowRight") showPreviewAtIndex(currentPreviewIdx + 1);
     });
 
-    loadFolder("");
+    // Collaborative Upload (90 MB chunks) & New Folder
+    if (allowUpload) {
+      const fileInput = document.getElementById("share-file-input");
+      document.getElementById("share-upload-btn").addEventListener("click", () => fileInput.click());
+      fileInput.addEventListener("change", async () => {
+        const files = Array.from(fileInput.files || []);
+        if (files.length === 0) return;
+        const CHUNK_SIZE = 90 * 1024 * 1024;
+        const banner = document.getElementById("upload-banner");
+        const statusTxt = document.getElementById("upload-status-text");
+        const fill = document.getElementById("upload-progress-fill");
+        banner.classList.add("visible");
+
+        try {
+          for (let fIdx = 0; fIdx < files.length; fIdx++) {
+            const file = files[fIdx];
+            const totalChunks = Math.max(1, Math.ceil(file.size / CHUNK_SIZE));
+            for (let cIdx = 0; cIdx < totalChunks; cIdx++) {
+              const start = cIdx * CHUNK_SIZE;
+              const end = Math.min(file.size, start + CHUNK_SIZE);
+              const blob = file.slice(start, end);
+              const fd = new FormData();
+              fd.append("file", blob, file.name);
+              const q = new URLSearchParams();
+              if (currentSubpath) q.set("subpath", currentSubpath);
+              if (totalChunks > 1) {
+                q.set("chunk_index", String(cIdx));
+                q.set("total_chunks", String(totalChunks));
+                q.set("filename", file.name);
+              }
+              statusTxt.textContent = `Uploading ${file.name} (${fIdx + 1}/${files.length}${totalChunks > 1 ? `, part ${cIdx + 1}/${totalChunks}` : ""})...`;
+              const pct = Math.round((((fIdx + ((cIdx + 1) / totalChunks)) / files.length)) * 100);
+              fill.style.width = `${pct}%`;
+
+              const res = await fetch(`/share/${encodeURIComponent(shareId)}/upload?${q.toString()}`, {
+                method: "POST",
+                body: fd
+              });
+              if (!res.ok) {
+                const err = await res.json().catch(() => ({}));
+                throw new Error(err.error || `Upload failed (HTTP ${res.status})`);
+              }
+            }
+          }
+          statusTxt.textContent = `Uploaded ${files.length} file(s) cleanly.`;
+          await loadFolder(currentSubpath, false);
+          setTimeout(() => banner.classList.remove("visible"), 2000);
+        } catch (err) {
+          statusTxt.textContent = `Upload error: ${err.message}`;
+        } finally {
+          fileInput.value = "";
+        }
+      });
+
+      document.getElementById("share-mkdir-btn").addEventListener("click", async () => {
+        const name = prompt("New folder name:");
+        if (!name || !name.trim()) return;
+        try {
+          const res = await fetch(`/share/${encodeURIComponent(shareId)}/mkdir`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ name: name.trim(), subpath: currentSubpath })
+          });
+          if (!res.ok) {
+            const err = await res.json().catch(() => ({}));
+            throw new Error(err.error || `HTTP ${res.status}`);
+          }
+          await loadFolder(currentSubpath, false);
+        } catch (err) {
+          alert(`Create folder failed: ${err.message}`);
+        }
+      });
+    }
+
+    loadFolder("", false);
   </script>
 </body>
 </html>
