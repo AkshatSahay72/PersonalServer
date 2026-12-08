@@ -264,6 +264,7 @@ class StorageMixin:
         RESERVED_STORAGE_ROUTES = app_mod.RESERVED_STORAGE_ROUTES
         resolve_target_node_endpoint = app_mod.resolve_target_node_endpoint
         resolve_safe_storage_path = app_mod.resolve_safe_storage_path
+        ensure_storage_root = app_mod.ensure_storage_root
         get_cluster_storage_nodes = app_mod.get_cluster_storage_nodes
         get_system_info = app_mod.get_system_info
         BASE_DIR = app_mod.BASE_DIR

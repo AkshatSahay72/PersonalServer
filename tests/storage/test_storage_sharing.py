@@ -1213,6 +1213,14 @@ class TestStorageSharing(unittest.TestCase):
             status, _, _, _ = http_request(url, method=method, data=data, headers=unauth_header)
             self.assertEqual(status, 401, f"Private endpoint {method} {url} must return 401")
 
+        # Verify authenticated /storage/usage succeeds (catches missing storage_mixin helpers)
+        usage_status, usage_body, _, _ = http_request(
+            f"{self.base_url}/storage/usage",
+            headers=self.auth_headers(),
+        )
+        self.assertEqual(usage_status, 200)
+        self.assertIn("used_bytes", usage_body)
+
     def test_31_preview_etag_range_and_caching(self):
         """Verify inline preview supports ETag/304, HTTP Range 206, and private cache headers."""
         s, res, _, _ = http_request(
