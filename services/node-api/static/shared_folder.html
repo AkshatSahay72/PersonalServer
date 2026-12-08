@@ -949,19 +949,22 @@
         vid.style.maxHeight = "76vh";
         vid.style.background = "#000";
         vid.style.borderRadius = "4px";
-        vid.addEventListener("loadedmetadata", async () => {
+        vid.addEventListener("loadedmetadata", () => {
           if (vid.videoWidth === 0 && !vid.dataset.triedTranscode) {
             vid.dataset.triedTranscode = "1";
             const transcodeUrl = `${fileUrl}${fileUrl.includes("?") ? "&" : "?"}transcode=1`;
-            try {
-              const probe = await fetch(transcodeUrl, { method: "GET", headers: { Range: "bytes=0-1" } });
-              if (probe.ok) {
-                if (probe.body) probe.body.cancel().catch(() => {});
-                vid.src = transcodeUrl;
-                return;
-              }
-            } catch (_) {}
-            notice.textContent = "Browser cannot decode this video codec (e.g. HEVC/H.265) natively — playing audio track. Download the file or install ffmpeg on the node for live H.264 streaming.";
+            notice.textContent = "Converting HEVC/H.265 video to H.264 stream...";
+            notice.style.display = "block";
+            vid.src = transcodeUrl;
+            vid.load();
+            vid.play().catch(() => {});
+          } else if (vid.videoWidth > 0) {
+            notice.style.display = "none";
+          }
+        });
+        vid.addEventListener("error", () => {
+          if (vid.dataset.triedTranscode) {
+            notice.textContent = "Browser cannot decode this video codec natively and live transcoding failed. Download the file to play locally.";
             notice.style.display = "block";
           }
         });

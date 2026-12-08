@@ -1497,22 +1497,25 @@ window.openPreviewModal = async function (itemRelPath) {
       const vidEl = document.getElementById("storage-preview-video");
       const noticeEl = document.getElementById("preview-video-codec-notice");
       if (vidEl) {
-        vidEl.addEventListener("loadedmetadata", async () => {
+        vidEl.addEventListener("loadedmetadata", () => {
           if (vidEl.videoWidth === 0 && !vidEl.dataset.triedTranscode) {
             vidEl.dataset.triedTranscode = "1";
             const transcodeUrl = `${previewUrl}${previewUrl.includes("?") ? "&" : "?"}transcode=1`;
-            try {
-              const probe = await fetch(transcodeUrl, { method: "GET", headers: { Range: "bytes=0-1" } });
-              if (probe.ok) {
-                if (probe.body) probe.body.cancel().catch(() => { });
-                vidEl.src = transcodeUrl;
-                return;
-              }
-            } catch (_) { }
             if (noticeEl) {
-              noticeEl.textContent = "Browser cannot decode this video codec (e.g. HEVC/H.265) natively — playing audio track. Download the file or install ffmpeg on the node for live H.264 streaming.";
+              noticeEl.textContent = "Converting HEVC/H.265 video to H.264 stream...";
               noticeEl.style.display = "block";
             }
+            vidEl.src = transcodeUrl;
+            vidEl.load();
+            vidEl.play().catch(() => {});
+          } else if (vidEl.videoWidth > 0 && noticeEl) {
+            noticeEl.style.display = "none";
+          }
+        });
+        vidEl.addEventListener("error", () => {
+          if (vidEl.dataset.triedTranscode && noticeEl) {
+            noticeEl.textContent = "Browser cannot decode this video codec natively and live transcoding failed. Download the file to play locally.";
+            noticeEl.style.display = "block";
           }
         });
       }
