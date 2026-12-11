@@ -8,11 +8,11 @@
 # ==============================================================================
 
 platform:
-  domain: akshatsahay.space
+  domain: akshatsahay.in
 
   hosts:
-    admin: server.akshatsahay.space
-    api: api.akshatsahay.space
+    admin: server.akshatsahay.in
+    api: api.akshatsahay.in
 
   application:
     scheme: https

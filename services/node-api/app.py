@@ -528,7 +528,7 @@ class NodeAPIHandler(StorageMixin, HardwareMixin, GatewayMixin, BaseHTTPRequestH
         if host_hdr:
             proto = "https" if (self.headers.get("X-Forwarded-Proto") == "https" or "server." in host_hdr) else "http"
             return f"{proto}://{host_hdr}"
-        return "https://server.akshatsahay.space"
+        return "https://server.akshatsahay.in"
 
     def do_OPTIONS(self):
         parsed = urllib.parse.urlparse(self.path)

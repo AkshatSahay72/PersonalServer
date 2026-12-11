@@ -31,17 +31,17 @@ class TestPlatformConfiguration(unittest.TestCase):
         """Verify that production config produces the current production URLs."""
         cfg = get_platform_config()
 
-        self.assertEqual(cfg.primary_domain, "akshatsahay.space")
-        self.assertEqual(cfg.admin_host, "server.akshatsahay.space")
-        self.assertEqual(cfg.admin_url, "https://server.akshatsahay.space")
-        self.assertEqual(cfg.api_host, "api.akshatsahay.space")
-        self.assertEqual(cfg.api_url, "https://api.akshatsahay.space")
+        self.assertEqual(cfg.primary_domain, "akshatsahay.in")
+        self.assertEqual(cfg.admin_host, "server.akshatsahay.in")
+        self.assertEqual(cfg.admin_url, "https://server.akshatsahay.in")
+        self.assertEqual(cfg.api_host, "api.akshatsahay.in")
+        self.assertEqual(cfg.api_url, "https://api.akshatsahay.in")
         self.assertEqual(cfg.app_scheme, "https")
-        self.assertEqual(cfg.app_base_url, "https://akshatsahay.space")
+        self.assertEqual(cfg.app_base_url, "https://akshatsahay.in")
 
         # Application URL generation
-        self.assertEqual(cfg.get_app_public_url("/recallflow"), "https://akshatsahay.space/recallflow/")
-        self.assertEqual(cfg.get_app_public_url("thoughtrag"), "https://akshatsahay.space/thoughtrag/")
+        self.assertEqual(cfg.get_app_public_url("/recallflow"), "https://akshatsahay.in/recallflow/")
+        self.assertEqual(cfg.get_app_public_url("thoughtrag"), "https://akshatsahay.in/thoughtrag/")
         self.assertEqual(cfg.get_app_public_url(""), "-")
         self.assertEqual(cfg.get_app_public_url(None), "-")
 
@@ -66,8 +66,8 @@ class TestPlatformConfiguration(unittest.TestCase):
 
         # Verify restoration of original production config
         restored = get_platform_config()
-        self.assertEqual(restored.primary_domain, "akshatsahay.space")
-        self.assertEqual(restored.get_app_public_url("/recallflow"), "https://akshatsahay.space/recallflow/")
+        self.assertEqual(restored.primary_domain, "akshatsahay.in")
+        self.assertEqual(restored.get_app_public_url("/recallflow"), "https://akshatsahay.in/recallflow/")
 
     def test_non_secret_safety_of_serialization(self):
         """Verify to_dict() outputs clean public configuration containing no secrets."""
@@ -82,7 +82,7 @@ class TestPlatformConfiguration(unittest.TestCase):
         self.assertIn("domain", data)
         self.assertIn("hosts", data)
         self.assertIn("application", data)
-        self.assertEqual(data["domain"], "akshatsahay.space")
+        self.assertEqual(data["domain"], "akshatsahay.in")
 
     def test_app_record_masking_attaches_dynamic_public_url(self):
         """Verify that application records dynamically carry public_url derived from config."""
@@ -100,7 +100,7 @@ class TestPlatformConfiguration(unittest.TestCase):
 
         # Under current production domain
         masked = mask_app_record(sample_app)
-        self.assertEqual(masked["public_url"], "https://akshatsahay.space/recallflow/")
+        self.assertEqual(masked["public_url"], "https://akshatsahay.in/recallflow/")
 
         # Under substituted domain
         with override_platform_config("custom-corp.org"):
@@ -109,7 +109,7 @@ class TestPlatformConfiguration(unittest.TestCase):
 
         # Restored
         masked_after = mask_app_record(sample_app)
-        self.assertEqual(masked_after["public_url"], "https://akshatsahay.space/recallflow/")
+        self.assertEqual(masked_after["public_url"], "https://akshatsahay.in/recallflow/")
 
     def test_disabled_route_public_url(self):
         """Verify disabled routes return '-' for public_url."""

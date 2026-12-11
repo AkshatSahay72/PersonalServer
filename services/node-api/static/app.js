@@ -29,7 +29,7 @@ function getPlatformBaseUrl() {
   if (cachedPlatformConfig?.urls?.primary) {
     return cachedPlatformConfig.urls.primary;
   }
-  return "https://server.akshatsahay.space";
+  return "https://server.akshatsahay.in";
 }
 
 // API Helper
