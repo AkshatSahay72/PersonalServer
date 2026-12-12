@@ -63,7 +63,7 @@ class HardwareMixin:
                 ws.close()
                 return True
 
-        audio_q = collections.deque(maxlen=40)
+        audio_q = collections.deque(maxlen=15)
 
         def _on_audio(pcm_bytes: bytes, sr: int, ch: int):
             if not ws.closed and pcm_bytes:
@@ -71,10 +71,21 @@ class HardwareMixin:
 
         mgr.live_call._audio_listeners.append(_on_audio)
         stop_ev = threading.Event()
+        target_fps_val = max(1, min(20, int(query.get("fps", [12])[0] or 12)))
+        min_frame_interval = 1.0 / float(target_fps_val)
+
+        def _drain_audio():
+            while audio_q and not ws.closed:
+                pcm, sr, ch = audio_q.popleft()
+                hdr = b"\x02" + struct.pack(">HB", int(sr), int(ch))
+                ws.send_binary(hdr + pcm)
+                mgr.live_call.mark_frame_consumed()
 
         def _writer_loop():
             last_ts = 0.0
+            last_sent_t = 0.0
             last_status_t = 0.0
+            last_send_dur = 0.0
             try:
                 while not stop_ev.is_set() and not ws.closed:
                     sess = mgr.live_call.current_session
@@ -82,26 +93,29 @@ class HardwareMixin:
                         ws.send_text(json.dumps({"type": "terminated", "reason": "Session ended"}))
                         break
 
-                    # Drain any queued audio immediately
-                    while audio_q and not ws.closed:
-                        pcm, sr, ch = audio_q.popleft()
-                        hdr = b"\x02" + struct.pack(">HB", int(sr), int(ch))
-                        ws.send_binary(hdr + pcm)
-                        mgr.live_call.mark_frame_consumed()
-
-                    frame, ts = mgr.live_call.get_latest_frame_with_timestamp()
-                    if frame and ts > last_ts:
-                        last_ts = ts
-                        mgr.live_call.mark_frame_consumed()
-                        ws.send_binary(b"\x01" + frame)
+                    # Always prioritize queued mic audio first
+                    _drain_audio()
 
                     now_t = time.time()
+                    # Adaptive pacing: respect target FPS and back off slightly if socket send stalled
+                    adaptive_gap = max(min_frame_interval, last_send_dur * 1.15)
+                    if (now_t - last_sent_t) >= adaptive_gap:
+                        frame, ts = mgr.live_call.get_latest_frame_with_timestamp()
+                        if frame and ts > last_ts:
+                            last_ts = ts
+                            last_sent_t = now_t
+                            mgr.live_call.mark_frame_consumed()
+                            t_send0 = time.monotonic()
+                            ws.send_binary(b"\x01" + frame)
+                            last_send_dur = time.monotonic() - t_send0
+                            _drain_audio()
+
                     if now_t - last_status_t >= 2.0:
                         last_status_t = now_t
                         st = mgr.live_call.get_status()
                         ws.send_text(json.dumps({"type": "status", "status": st}))
 
-                    mgr.live_call.wait_for_next_frame(timeout=0.03)
+                    mgr.live_call.wait_for_next_frame(timeout=0.025)
             except Exception:
                 stop_ev.set()
 

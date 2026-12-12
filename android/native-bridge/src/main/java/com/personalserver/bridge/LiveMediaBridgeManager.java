@@ -958,7 +958,7 @@ public class LiveMediaBridgeManager {
             int bufSize = Math.max(minBuf * 2, sampleRate / 10 * 2);
 
             AudioAttributes attrs = new AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                     .build();
 

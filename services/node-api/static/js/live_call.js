@@ -245,6 +245,16 @@ async function startLiveCallSession() {
 
   const startBtn = document.getElementById("call-start-btn");
   const badge = document.getElementById("call-status-badge");
+  const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+  if (AudioContextClass) {
+    if (!liveCallAudioPlayContext || liveCallAudioPlayContext.state === "closed") {
+      liveCallAudioPlayContext = new AudioContextClass();
+    }
+    if (liveCallAudioPlayContext.state === "suspended") {
+      liveCallAudioPlayContext.resume().catch(() => {});
+    }
+  }
+  liveCallAudioNextPlayTime = 0;
   if (startBtn) {
     startBtn.disabled = true;
     startBtn.innerHTML = "<span>⏳ Connecting...</span>";
@@ -401,7 +411,7 @@ function startLiveCallWebSocket(nodeId) {
 
   const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
   const camId = liveCallCurrentFacing === "front" ? "1" : "0";
-  const wsUrl = `${proto}//${window.location.host}/api/nodes/${encodeURIComponent(nodeId)}/live-call/ws?camera_id=${camId}&quality=480p&fps=15&audio=${liveCallMicEnabled ? "true" : "false"}`;
+  const wsUrl = `${proto}//${window.location.host}/api/nodes/${encodeURIComponent(nodeId)}/live-call/ws?camera_id=${camId}&quality=480p&fps=12&audio=${liveCallMicEnabled ? "true" : "false"}`;
 
   let wsOpened = false;
   let fellBack = false;
@@ -497,7 +507,7 @@ function startLiveCallWebSocket(nodeId) {
         if (activeLiveCallSession && activeLiveCallSession.nodeId === nodeId && !liveCallWebSocket) {
           startLiveCallWebSocket(nodeId);
         }
-      }, 1200);
+      }, 400);
     }
   };
 }
@@ -510,6 +520,10 @@ function playRawPcmBytes(bytes, sampleRate, channels) {
     const int16 = new Int16Array(copy.buffer);
     const numSamples = Math.floor(int16.length / channels);
     if (numSamples <= 0 || !liveCallAudioPlayContext || liveCallAudioPlayContext.state === "closed") return;
+    if (liveCallAudioPlayContext.state === "suspended") {
+      liveCallAudioPlayContext.resume().catch(() => {});
+      return;
+    }
     const audioBuf = liveCallAudioPlayContext.createBuffer(channels, numSamples, sampleRate);
     for (let ch = 0; ch < channels; ch++) {
       const channelData = audioBuf.getChannelData(ch);
@@ -528,8 +542,8 @@ function playRawPcmBytes(bytes, sampleRate, channels) {
     }
     source.connect(liveCallAudioGainNode);
     const currentTime = liveCallAudioPlayContext.currentTime;
-    if (liveCallAudioNextPlayTime < currentTime) {
-      liveCallAudioNextPlayTime = currentTime + 0.02;
+    if (liveCallAudioNextPlayTime < currentTime || (liveCallAudioNextPlayTime - currentTime) > 0.35) {
+      liveCallAudioNextPlayTime = currentTime + 0.025;
     }
     source.start(liveCallAudioNextPlayTime);
     liveCallAudioNextPlayTime += audioBuf.duration;
@@ -941,10 +955,12 @@ async function startPushToTalk() {
   if (talkLabel) talkLabel.textContent = "🎙️ Transmitting...";
 
   try {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      throw new Error("Microphone capture requires HTTPS (open https://server.akshatsahay.in)");
+    }
     liveCallAudioStream = await navigator.mediaDevices.getUserMedia({
       audio: {
         channelCount: 1,
-        sampleRate: 16000,
         echoCancellation: true,
         noiseSuppression: true
       }
@@ -952,29 +968,45 @@ async function startPushToTalk() {
 
     const AudioContextClass = window.AudioContext || window.webkitAudioContext;
     liveCallAudioContext = new AudioContextClass({ sampleRate: 16000 });
+    if (liveCallAudioContext.state === "suspended") {
+      await liveCallAudioContext.resume();
+    }
     const source = liveCallAudioContext.createMediaStreamSource(liveCallAudioStream);
+    const actualSr = liveCallAudioContext.sampleRate || 16000;
+    const targetSr = 16000;
 
-    // Buffer size 2048 at 16kHz is ~128ms per chunk
+    // Buffer size 2048 (~42-128ms depending on hardware sample rate)
     liveCallAudioProcessor = liveCallAudioContext.createScriptProcessor(2048, 1, 1);
 
     liveCallAudioProcessor.onaudioprocess = (event) => {
       if (!liveCallIsPushToTalkActive || !activeLiveCallSession) return;
       const inputBuffer = event.inputBuffer.getChannelData(0);
 
+      // Resample to 16000 Hz if browser ignored sampleRate: 16000
+      let samples = inputBuffer;
+      if (actualSr !== targetSr) {
+        const ratio = actualSr / targetSr;
+        const outLen = Math.max(1, Math.floor(inputBuffer.length / ratio));
+        const resampled = new Float32Array(outLen);
+        for (let i = 0; i < outLen; i++) {
+          resampled[i] = inputBuffer[Math.min(inputBuffer.length - 1, Math.floor(i * ratio))];
+        }
+        samples = resampled;
+      }
+
       // Convert Float32 [-1.0, 1.0] to 16-bit Signed PCM [-32768, 32767]
-      const pcm16 = new Int16Array(inputBuffer.length);
-      for (let i = 0; i < inputBuffer.length; i++) {
-        const s = Math.max(-1, Math.min(1, inputBuffer[i]));
+      const pcm16 = new Int16Array(samples.length);
+      for (let i = 0; i < samples.length; i++) {
+        const s = Math.max(-1, Math.min(1, samples[i]));
         pcm16[i] = s < 0 ? s * 0x8000 : s * 0x7FFF;
       }
 
-      // Convert to base64
       const bytes = new Uint8Array(pcm16.buffer);
       if (liveCallWebSocket && liveCallWebSocket.readyState === WebSocket.OPEN) {
         const pkt = new Uint8Array(4 + bytes.byteLength);
         pkt[0] = 0x03;
-        pkt[1] = (16000 >> 8) & 0xff;
-        pkt[2] = 16000 & 0xff;
+        pkt[1] = (targetSr >> 8) & 0xff;
+        pkt[2] = targetSr & 0xff;
         pkt[3] = 1;
         pkt.set(bytes, 4);
         liveCallWebSocket.send(pkt.buffer);
@@ -987,7 +1019,7 @@ async function startPushToTalk() {
       const b64 = btoa(binary);
 
       if (speakSendQueue.length > 2) {
-        speakSendQueue.shift(); // Drop oldest to avoid latency buildup
+        speakSendQueue.shift();
       }
       speakSendQueue.push(b64);
 
@@ -996,8 +1028,11 @@ async function startPushToTalk() {
       }
     };
 
+    const silentGain = liveCallAudioContext.createGain();
+    silentGain.gain.value = 0;
     source.connect(liveCallAudioProcessor);
-    liveCallAudioProcessor.connect(liveCallAudioContext.destination);
+    liveCallAudioProcessor.connect(silentGain);
+    silentGain.connect(liveCallAudioContext.destination);
   } catch (err) {
     console.error("Microphone capture error:", err);
     showCallError(`Push-to-Talk error: ${err.message}`);

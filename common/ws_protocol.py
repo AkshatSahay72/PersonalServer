@@ -180,6 +180,10 @@ class WebSocketConn:
         self.is_client = is_client
         self._write_lock = threading.Lock()
         self.closed = False
+        try:
+            self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        except Exception:
+            pass
 
     def send_text(self, text: str):
         self._send(OP_TEXT, text.encode("utf-8"))

@@ -1360,7 +1360,7 @@
                 <button id="call-toggle-mic-btn" class="btn btn-secondary" onclick="toggleNodeMic()" style="display: none;">
                   <span id="call-toggle-mic-label">🔊 Mute Phone Mic</span>
                 </button>
-                <button id="call-talk-btn" class="btn btn-secondary" onmousedown="startPushToTalk()" onmouseup="stopPushToTalk()" ontouchstart="startPushToTalk()" ontouchend="stopPushToTalk()" style="display: none;" title="Hold to speak through phone speaker">
+                <button id="call-talk-btn" class="btn btn-secondary" onmousedown="startPushToTalk()" onmouseup="stopPushToTalk()" onmouseleave="stopPushToTalk()" ontouchstart="startPushToTalk()" ontouchend="stopPushToTalk()" ontouchcancel="stopPushToTalk()" style="display: none;" title="Hold to speak through phone speaker">
                   <span id="call-talk-label">🎙️ Push to Talk</span>
                 </button>
                 <div id="call-volume-controls" style="display: none; align-items: center; gap: 14px; flex-wrap: wrap;">
