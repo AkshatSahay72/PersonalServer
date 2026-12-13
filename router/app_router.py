@@ -708,6 +708,40 @@ class RouterHTTPHandler(BaseHTTPRequestHandler):
                 self.end_headers()
                 if method != "HEAD":
                     self.wfile.write(err_body)
+            except urllib.error.URLError as e:
+                if "unknown url type: https" in str(e).lower() and shutil.which("curl"):
+                    import subprocess
+                    cmd = ["curl", "-sS", "-D", "-", "-X", method, "--max-time", str(DEFAULT_PROXY_TIMEOUT)]
+                    for hk, hv in headers.items():
+                        cmd.extend(["-H", f"{hk}: {hv}"])
+                    if body_bytes is not None:
+                        cmd.extend(["--data-binary", "@-"])
+                    cmd.append(target_url)
+                    proc = subprocess.run(cmd, input=body_bytes, capture_output=True, timeout=DEFAULT_PROXY_TIMEOUT + 5)
+                    raw_out = proc.stdout
+                    sep = b"\r\n\r\n" if b"\r\n\r\n" in raw_out else b"\n\n"
+                    if proc.returncode == 0 and sep in raw_out:
+                        hdr_block, resp_body = raw_out.split(sep, 1)
+                        while b"\r\n\r\n" in resp_body and hdr_block.startswith(b"HTTP/1.1 100"):
+                            hdr_block, resp_body = resp_body.split(b"\r\n\r\n", 1)
+                        hdr_lines = hdr_block.decode("iso-8859-1", errors="replace").splitlines()
+                        status_code = 200
+                        if hdr_lines:
+                            parts = hdr_lines[0].split()
+                            if len(parts) >= 2 and parts[1].isdigit():
+                                status_code = int(parts[1])
+                        self.send_response(status_code)
+                        for line in hdr_lines[1:]:
+                            if ":" in line:
+                                hk, hv = line.split(":", 1)
+                                if hk.strip().lower() in ("transfer-encoding", "connection", "content-encoding"):
+                                    continue
+                                self.send_header(hk.strip(), hv.strip())
+                        self.end_headers()
+                        if method != "HEAD":
+                            self.wfile.write(resp_body)
+                        return True
+                self.send_json_response(502, {"error": f"Upstream URL unreachable: {e}", "status": 502})
             except Exception as e:
                 self.send_json_response(502, {"error": f"Upstream URL unreachable: {e}", "status": 502})
             return True
