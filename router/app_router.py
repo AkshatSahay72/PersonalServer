@@ -659,7 +659,8 @@ class RouterHTTPHandler(BaseHTTPRequestHandler):
     def _handle_custom_domain_route(self, method: str, path: str, query_str: str, nodes_db: dict) -> bool:
         """Matches Host-header subdomain or path routes configured in domain_routes.json (M6)."""
         from common.domain_routes import match_custom_domain_route
-        route_rec, rem_path = match_custom_domain_route(self.headers.get("Host", ""), path)
+        eff_host = self.headers.get("X-Forwarded-Host") or self.headers.get("Host", "")
+        route_rec, rem_path = match_custom_domain_route(eff_host, path)
         if not route_rec:
             return False
 

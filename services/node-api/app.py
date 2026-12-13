@@ -614,6 +614,12 @@ class NodeAPIHandler(StorageMixin, HardwareMixin, GatewayMixin, BaseHTTPRequestH
         path = parsed.path
         query = urllib.parse.parse_qs(parsed.query)
 
+        # 0. Custom Domain / Path Route Intercept (M6)
+        from common.domain_routes import match_custom_domain_route
+        if match_custom_domain_route(self.headers.get("Host", ""), path)[0] is not None:
+            self.proxy_to_router("GET", self.path)
+            return
+
         # 1. UI Root
         if path == "/":
             index_file = STATIC_DIR / "index.html"
