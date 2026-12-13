@@ -656,6 +656,84 @@ class RouterHTTPHandler(BaseHTTPRequestHandler):
         except Exception as e:
             self.send_json_response(500, {"error": f"Failed to read static file: {e}", "status": 500})
 
+    def _handle_custom_domain_route(self, method: str, path: str, query_str: str, nodes_db: dict) -> bool:
+        """Matches Host-header subdomain or path routes configured in domain_routes.json (M6)."""
+        from common.domain_routes import match_custom_domain_route
+        route_rec, rem_path = match_custom_domain_route(self.headers.get("Host", ""), path)
+        if not route_rec:
+            return False
+
+        if route_rec.get("target_type") == "redirect":
+            base = str(route_rec.get("redirect_url") or "").rstrip("/")
+            suffix = rem_path if (rem_path and rem_path != "/") else ""
+            target_url = f"{base}{suffix}"
+            if query_str:
+                target_url += f"?{query_str}"
+            self.send_response(307)
+            self.send_header("Location", target_url)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return True
+
+        target_node = str(route_rec.get("target_node") or "local").strip()
+        target_port = int(route_rec.get("target_port") or 0)
+        if target_node in ("local", "self", "127.0.0.1", "localhost", ""):
+            target_ip = "127.0.0.1"
+        elif re.match(r"^\d{1,3}(\.\d{1,3}){3}$", target_node):
+            target_ip = target_node
+        else:
+            nodes_map = nodes_db.get("nodes", {}) if isinstance(nodes_db, dict) else {}
+            rec = nodes_map.get(target_node)
+            if not rec:
+                for _, cand in nodes_map.items():
+                    if cand.get("name") == target_node or cand.get("node_id") == target_node:
+                        rec = cand
+                        break
+            target_ip = (rec or {}).get("tailscale_ip") or (rec or {}).get("ip") or (rec or {}).get("host") or ""
+
+        if not target_ip or target_port <= 0:
+            self.send_json_response(502, {"error": "Custom domain route target node/port unavailable", "status": 502})
+            return True
+
+        upstream_path = rem_path if route_rec.get("strip_prefix", True) else path
+        if not upstream_path.startswith("/"):
+            upstream_path = "/" + upstream_path
+        target_url = f"http://{target_ip}:{target_port}{upstream_path}"
+        if query_str:
+            target_url += f"?{query_str}"
+
+        headers = {k: v for k, v in self.headers.items() if k.lower() not in SENSITIVE_HEADERS_TO_STRIP}
+        headers["X-Forwarded-Host"] = self.headers.get("Host", "localhost")
+        headers["X-Forwarded-Proto"] = "https" if self.headers.get("X-Forwarded-Proto") == "https" else "http"
+        headers["X-PersonalServer-Routed-By"] = "domain-router"
+
+        content_len = int(self.headers.get("Content-Length", 0))
+        body_bytes = self.rfile.read(content_len) if content_len > 0 else None
+        try:
+            req = urllib.request.Request(target_url, data=body_bytes, headers=headers, method=method)
+            with PROXY_OPENER.open(req, timeout=DEFAULT_PROXY_TIMEOUT) as response:
+                self.send_response(response.status)
+                for hdr_key, hdr_val in response.headers.items():
+                    if hdr_key.lower() in ("transfer-encoding", "connection"):
+                        continue
+                    self.send_header(hdr_key, hdr_val)
+                self.end_headers()
+                if method != "HEAD":
+                    shutil.copyfileobj(response, self.wfile, length=64 * 1024)
+        except urllib.error.HTTPError as e:
+            err_body = e.read()
+            self.send_response(e.code)
+            for hdr_key, hdr_val in e.headers.items():
+                if hdr_key.lower() in ("transfer-encoding", "connection"):
+                    continue
+                self.send_header(hdr_key, hdr_val)
+            self.end_headers()
+            if method != "HEAD":
+                self.wfile.write(err_body)
+        except Exception as e:
+            self.send_json_response(502, {"error": f"Upstream unreachable: {e}", "status": 502})
+        return True
+
     def handle_proxy_request(self, method: str):
         proxy_hops_str = self.headers.get("X-PersonalServer-Proxy-Hops", "0")
         try:
@@ -680,6 +758,8 @@ class RouterHTTPHandler(BaseHTTPRequestHandler):
             return
 
         nodes_db = load_nodes_registry()
+        if self._handle_custom_domain_route(method, path, query_str, nodes_db):
+            return
         is_local_leader, leader_gateway_url, leader_state = resolve_leader_gateway(nodes_db=nodes_db)
         apps_db = load_apps_registry()
         app, route_prefix, remainder, is_redirect, err_msg = ApplicationRouter.match_route(self.path, apps_db)

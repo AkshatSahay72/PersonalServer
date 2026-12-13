@@ -67,6 +67,7 @@ function navigate() {
     jobs: { main: "Jobs", sub: "Workload execution & lifecycle" },
     storage: { main: "Storage", sub: "Personal file manager" },
     apps: { main: "Applications", sub: "Containerized application manager" },
+    domains: { main: "Domains & Routes", sub: "Cloudflare & reverse-proxy routing" },
     settings: { main: "Settings", sub: "Cluster configuration" },
     "live-call": { main: "Live Call", sub: "On-demand camera & two-way audio communication" }
   };
@@ -85,6 +86,8 @@ function navigate() {
     loadStorageNodes().then(() => loadStorage(currentPath, selectedStorageNode));
   } else if (hash === "apps") {
     loadApps();
+  } else if (hash === "domains") {
+    if (typeof loadDomains === "function") loadDomains();
   } else if (hash === "live-call") {
     loadLiveCall();
   }

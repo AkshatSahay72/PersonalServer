@@ -40,6 +40,10 @@
           <span class="nav-icon mono">[]</span>
           <span>Applications</span>
         </a>
+        <a href="#domains" class="nav-link" data-page="domains">
+          <span class="nav-icon mono">@</span>
+          <span>Domains</span>
+        </a>
         <a href="#live-call" class="nav-link" data-page="live-call">
           <span class="nav-icon mono">◎</span>
           <span>Live Call</span>
@@ -1396,6 +1400,39 @@
           </div>
         </div>
       </section>
+
+      <!-- Page: Domains & Routes (M6) -->
+      <section id="view-domains" class="page-view">
+        <div class="panel">
+          <div class="panel-header" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+            <div>
+              <h2 class="panel-title">Domains &amp; Custom Routes</h2>
+              <span class="mono cell-muted" style="font-size:12px;">Primary Domain: <strong id="domains-primary-domain">akshatsahay.in</strong> · <span id="domains-cf-sync-badge" class="badge badge-secondary mono">Wildcard / Local Router</span></span>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button class="btn btn-secondary btn-sm" onclick="openCloudflareConfigModal()">Cloudflare API</button>
+              <button class="btn btn-primary btn-sm" onclick="openAddDomainModal()">+ Add Route</button>
+            </div>
+          </div>
+          <div class="table-wrap" style="margin-top:12px;">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Public URL</th>
+                  <th>Type</th>
+                  <th>Target</th>
+                  <th>Access</th>
+                  <th>Status</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="domains-table-body">
+                <tr><td colspan="6" class="cell-muted mono">Open Domains tab to load routes...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
     </main>
   </div>
 
@@ -1719,9 +1756,96 @@
     </div>
   </div>
 
+  <!-- Modal: Add Domain Route (M6) -->
+  <div id="domain-add-modal" class="modal-backdrop" style="display:none">
+    <div class="modal-frame" role="dialog" aria-modal="true" style="max-width:460px;">
+      <div class="modal-header">
+        <span class="modal-title mono">Add Domain / Path Route</span>
+        <button type="button" class="modal-close-btn" onclick="closeAddDomainModal()">✕</button>
+      </div>
+      <div class="modal-body" style="display:flex;flex-direction:column;gap:10px;">
+        <div class="modal-field">
+          <label class="modal-label">Route Type</label>
+          <select id="domain-route-mode" class="form-input mono" onchange="onDomainModeChange()">
+            <option value="subdomain">Subdomain (something.akshatsahay.in)</option>
+            <option value="path">Path (akshatsahay.in/hello)</option>
+          </select>
+        </div>
+        <div class="modal-field" id="domain-subdomain-row">
+          <label class="modal-label">Subdomain</label>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <input type="text" id="domain-subdomain-input" class="form-input mono" placeholder="hello">
+            <span id="domain-subdomain-suffix" class="mono cell-muted">.akshatsahay.in</span>
+          </div>
+        </div>
+        <div class="modal-field" id="domain-path-row" style="display:none">
+          <label class="modal-label">Path</label>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <span id="domain-path-prefix" class="mono cell-muted">akshatsahay.in/</span>
+            <input type="text" id="domain-path-input" class="form-input mono" placeholder="hello">
+          </div>
+        </div>
+        <div class="modal-field">
+          <label class="modal-label">Target Type</label>
+          <select id="domain-target-type" class="form-input mono" onchange="onDomainTargetTypeChange()">
+            <option value="node_port">Node + Port (Reverse Proxy)</option>
+            <option value="redirect">HTTP 307 Redirect URL</option>
+          </select>
+        </div>
+        <div id="domain-port-row" style="display:flex;flex-direction:column;gap:8px;">
+          <div class="modal-field">
+            <label class="modal-label">Target Node</label>
+            <select id="domain-route-node" class="form-input mono"></select>
+          </div>
+          <div class="modal-field">
+            <label class="modal-label">Target Port</label>
+            <input type="number" id="domain-route-port" class="form-input mono" placeholder="3000" min="1" max="65535">
+          </div>
+        </div>
+        <div class="modal-field" id="domain-redirect-row" style="display:none">
+          <label class="modal-label">Redirect URL</label>
+          <input type="text" id="domain-redirect-url" class="form-input mono" placeholder="https://github.com/...">
+        </div>
+        <div class="modal-field">
+          <label class="modal-label">Visibility</label>
+          <select id="domain-route-access" class="form-input mono">
+            <option value="public">Public</option>
+            <option value="cloudflare">Cloudflare Zero Trust Access</option>
+          </select>
+        </div>
+        <div id="domain-add-error" class="modal-error mono" style="display:none"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-sm" onclick="closeAddDomainModal()">Cancel</button>
+        <button type="button" class="btn btn-sm btn-primary" onclick="submitAddDomainRoute()">Create Route</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Cloudflare API Setup (Optional) -->
+  <div id="domain-cf-modal" class="modal-backdrop" style="display:none">
+    <div class="modal-frame" role="dialog" aria-modal="true" style="max-width:460px;">
+      <div class="modal-header">
+        <span class="modal-title mono">Cloudflare API Sync (Optional)</span>
+        <button type="button" class="modal-close-btn" onclick="closeCloudflareConfigModal()">✕</button>
+      </div>
+      <div class="modal-body" style="display:flex;flex-direction:column;gap:10px;">
+        <p class="cell-muted" style="font-size:12px;">Stored only in <code>config/secrets/cloudflare_api.json</code>. Leave blank to use Wildcard / Local Router mode.</p>
+        <input type="password" id="cf-api-token-input" class="form-input mono" placeholder="Cloudflare API Token (Zone:DNS:Edit)">
+        <input type="text" id="cf-zone-id-input" class="form-input mono" placeholder="Cloudflare Zone ID">
+        <input type="text" id="cf-tunnel-id-input" class="form-input mono" placeholder="Cloudflare Tunnel ID">
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-sm" onclick="closeCloudflareConfigModal()">Cancel</button>
+        <button type="button" class="btn btn-sm btn-primary" onclick="submitCloudflareConfig()">Save Credentials</button>
+      </div>
+    </div>
+  </div>
+
   <script src="/static/app.js?v=1.8.1"></script>
   <script src="/static/js/jobs.js?v=1.8.1"></script>
   <script src="/static/js/storage.js?v=1.8.1"></script>
+  <script src="/static/js/domains.js?v=1.8.1"></script>
   <script src="/static/js/live_call.js?v=1.8.1"></script>
 </body>
 </html>

@@ -901,6 +901,21 @@ document.getElementById('cmd-box').textContent = code
             self.send_json(200, get_platform_config().to_dict())
             return
 
+        if path == "/api/domains/routes":
+            if not self.check_auth():
+                self.send_json(401, {"error": "Unauthorized: Owner authentication required"})
+                return
+            from common.domain_routes import is_cf_configured, load_domain_routes
+            pcfg = get_platform_config()
+            self.send_json(200, {
+                "domain": pcfg.primary_domain,
+                "admin_host": pcfg.admin_host,
+                "api_host": pcfg.api_host,
+                "cf_configured": is_cf_configured(),
+                "routes": load_domain_routes(),
+            })
+            return
+
         # 8f. Cluster Utilization and Cluster Info Proxy
         if path in ("/cluster/utilization", "/cluster", "/nodes") or path.startswith("/cluster/") or path.startswith("/nodes/"):
             if not self.check_auth():
@@ -933,6 +948,38 @@ document.getElementById('cmd-box').textContent = code
 
         if self.handle_storage_post(path, query):
             return
+
+        if path.startswith("/api/domains/"):
+            if not self.check_auth():
+                self.send_json(401, {"error": "Unauthorized: Owner authentication required"})
+                return
+            body = self.read_json_body() or {}
+            from common.domain_routes import (
+                create_domain_route,
+                delete_domain_route,
+                save_cf_config,
+                toggle_domain_route,
+            )
+            if path == "/api/domains/routes":
+                ok, res = create_domain_route(body)
+                self.send_json(201 if ok else 400, res)
+                return
+            if path == "/api/domains/routes/toggle":
+                ok, res = toggle_domain_route(str(body.get("route_id") or ""), body.get("enabled"))
+                self.send_json(200 if ok else 404, res)
+                return
+            if path == "/api/domains/routes/delete":
+                ok, res = delete_domain_route(str(body.get("route_id") or ""))
+                self.send_json(200 if ok else 404, res)
+                return
+            if path == "/api/domains/cloudflare":
+                res = save_cf_config(
+                    str(body.get("api_token") or ""),
+                    str(body.get("zone_id") or ""),
+                    str(body.get("tunnel_id") or ""),
+                )
+                self.send_json(200, res)
+                return
 
         if path.startswith("/api/") or path.startswith("/nodes/"):
             content_len = int(self.headers.get("Content-Length", 0))
