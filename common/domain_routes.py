@@ -189,9 +189,9 @@ def create_domain_route(payload: Dict[str, Any]) -> Tuple[bool, Dict[str, Any]]:
     target_port = int(payload.get("target_port") or 0) if payload.get("target_port") else 0
     redirect_url = str(payload.get("redirect_url") or "").strip()
 
-    if target_type == "redirect":
+    if target_type in ("redirect", "proxy_url"):
         if not (redirect_url.startswith("http://") or redirect_url.startswith("https://")):
-            return False, {"error": "redirect_url must start with http:// or https://"}
+            return False, {"error": "Target URL must start with http:// or https://"}
     else:
         if target_port < 1 or target_port > 65535:
             return False, {"error": "target_port must be between 1 and 65535"}

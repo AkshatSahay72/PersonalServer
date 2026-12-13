@@ -52,7 +52,9 @@ async function loadDomains() {
       const typeLabel = r.mode === "subdomain" ? "Subdomain" : "Path";
       const targetLabel = r.target_type === "redirect"
         ? `Redirect -> ${r.redirect_url}`
-        : `${r.target_node || "local"}:${r.target_port}`;
+        : r.target_type === "proxy_url"
+          ? `Proxy -> ${r.redirect_url}`
+          : `${r.target_node || "local"}:${r.target_port}`;
       const accessLabel = r.access === "cloudflare" ? "Cloudflare Access" : "Public";
       const statusHtml = r.enabled
         ? '<span class="badge badge-success mono">ACTIVE</span>'
@@ -87,10 +89,11 @@ window.onDomainModeChange = function() {
 
 window.onDomainTargetTypeChange = function() {
   const t = document.getElementById("domain-target-type")?.value || "node_port";
+  const isUrl = (t === "redirect" || t === "proxy_url");
   const portRow = document.getElementById("domain-port-row");
   const redirRow = document.getElementById("domain-redirect-row");
-  if (portRow) portRow.style.display = t === "redirect" ? "none" : "block";
-  if (redirRow) redirRow.style.display = t === "redirect" ? "block" : "none";
+  if (portRow) portRow.style.display = isUrl ? "none" : "block";
+  if (redirRow) redirRow.style.display = isUrl ? "block" : "none";
 };
 
 window.openAddDomainModal = function() {

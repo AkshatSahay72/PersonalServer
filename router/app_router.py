@@ -676,6 +676,42 @@ class RouterHTTPHandler(BaseHTTPRequestHandler):
             self.end_headers()
             return True
 
+        if route_rec.get("target_type") == "proxy_url":
+            base = str(route_rec.get("redirect_url") or "").rstrip("/")
+            suffix = rem_path if (rem_path and rem_path != "/") else ""
+            target_url = f"{base}{suffix}"
+            if query_str:
+                target_url += f"?{query_str}"
+            parsed_tgt = urllib.parse.urlparse(target_url)
+            headers = {k: v for k, v in self.headers.items() if k.lower() not in SENSITIVE_HEADERS_TO_STRIP and k.lower() not in ("host", "accept-encoding")}
+            headers["Host"] = parsed_tgt.netloc
+            content_len = int(self.headers.get("Content-Length", 0))
+            body_bytes = self.rfile.read(content_len) if content_len > 0 else None
+            try:
+                req = urllib.request.Request(target_url, data=body_bytes, headers=headers, method=method)
+                with PROXY_OPENER.open(req, timeout=DEFAULT_PROXY_TIMEOUT) as response:
+                    self.send_response(response.status)
+                    for hdr_key, hdr_val in response.headers.items():
+                        if hdr_key.lower() in ("transfer-encoding", "connection", "content-encoding"):
+                            continue
+                        self.send_header(hdr_key, hdr_val)
+                    self.end_headers()
+                    if method != "HEAD":
+                        shutil.copyfileobj(response, self.wfile, length=64 * 1024)
+            except urllib.error.HTTPError as e:
+                err_body = e.read()
+                self.send_response(e.code)
+                for hdr_key, hdr_val in e.headers.items():
+                    if hdr_key.lower() in ("transfer-encoding", "connection", "content-encoding"):
+                        continue
+                    self.send_header(hdr_key, hdr_val)
+                self.end_headers()
+                if method != "HEAD":
+                    self.wfile.write(err_body)
+            except Exception as e:
+                self.send_json_response(502, {"error": f"Upstream URL unreachable: {e}", "status": 502})
+            return True
+
         target_node = str(route_rec.get("target_node") or "local").strip()
         target_port = int(route_rec.get("target_port") or 0)
         if target_node in ("local", "self", "127.0.0.1", "localhost", ""):
