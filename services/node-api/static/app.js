@@ -68,6 +68,7 @@ function navigate() {
     storage: { main: "Storage", sub: "Personal file manager" },
     apps: { main: "Applications", sub: "Containerized application manager" },
     domains: { main: "Domains & Routes", sub: "Cloudflare & reverse-proxy routing" },
+    maintenance: { main: "Maintenance & Logs", sub: "Staggered maintenance, benchmarks & error traces" },
     settings: { main: "Settings", sub: "Cluster configuration" },
     "live-call": { main: "Live Call", sub: "On-demand camera & two-way audio communication" }
   };
@@ -88,6 +89,8 @@ function navigate() {
     loadApps();
   } else if (hash === "domains") {
     if (typeof loadDomains === "function") loadDomains();
+  } else if (hash === "maintenance") {
+    if (typeof loadMaintenance === "function") loadMaintenance();
   } else if (hash === "live-call") {
     loadLiveCall();
   }

@@ -1033,6 +1033,8 @@ class DeploymentManager:
             if auto_rollback_on_failure and prior_dep_id:
                 try:
                     rollback_res = DeploymentManager.rollback_application(app_id, target_deployment_id=prior_dep_id)
+                    db = load_apps_db(paths=paths)
+                    app = db.get("apps", {}).get(app_id, {})
                     app["status"] = "RUNNING"
                     app["active_deployment_id"] = prior_dep_id
                     app["failure_reason"] = f"Deployment {dep_id} failed. Automatically rolled back to {prior_dep_id}: {err_msg}"

@@ -922,6 +922,22 @@ document.getElementById('cmd-box').textContent = code
             })
             return
 
+        if path == "/api/maintenance/status":
+            if not self.check_auth():
+                self.send_json(401, {"error": "Unauthorized: Owner authentication required"})
+                return
+            from config.maintenance_manager import get_maintenance_status
+            self.send_json(200, get_maintenance_status())
+            return
+
+        if path == "/api/maintenance/updates":
+            if not self.check_auth():
+                self.send_json(401, {"error": "Unauthorized: Owner authentication required"})
+                return
+            from config.maintenance_manager import check_git_updates
+            self.send_json(200, check_git_updates())
+            return
+
         # 8f. Cluster Utilization and Cluster Info Proxy
         if path in ("/cluster/utilization", "/cluster", "/nodes") or path.startswith("/cluster/") or path.startswith("/nodes/"):
             if not self.check_auth():
@@ -985,6 +1001,20 @@ document.getElementById('cmd-box').textContent = code
                     str(body.get("tunnel_id") or ""),
                 )
                 self.send_json(200, res)
+                return
+
+        if path.startswith("/api/maintenance/"):
+            if not self.check_auth():
+                self.send_json(401, {"error": "Unauthorized: Owner authentication required"})
+                return
+            from config.maintenance_manager import run_dynamic_benchmark, run_maintenance_cycle
+            if path == "/api/maintenance/run":
+                cfg = load_config()
+                nid = cfg.get("NODE_ID", cfg.get("node_id", "local"))
+                self.send_json(200, run_maintenance_cycle(node_id=nid))
+                return
+            if path == "/api/maintenance/benchmark":
+                self.send_json(200, {"success": True, "benchmark": run_dynamic_benchmark()})
                 return
 
         if path.startswith("/api/") or path.startswith("/nodes/"):

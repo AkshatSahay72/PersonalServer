@@ -133,6 +133,7 @@ INTEGRATION_TEST_FILES = [
     "tests/ha/test_cloudflared_token_sync.py",
     "tests/unit/test_m6_domain_routes.py",
     "tests/unit/test_m3a_hygiene_and_sqlite.py",
+    "tests/unit/test_m3b_and_m4.py",
     "tests/integration/test_vivo_cctv_streaming.py",
 ]
 

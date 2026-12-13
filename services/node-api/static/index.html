@@ -44,6 +44,10 @@
           <span class="nav-icon mono">@</span>
           <span>Domains</span>
         </a>
+        <a href="#maintenance" class="nav-link" data-page="maintenance">
+          <span class="nav-icon mono">*</span>
+          <span>Maintenance</span>
+        </a>
         <a href="#live-call" class="nav-link" data-page="live-call">
           <span class="nav-icon mono">◎</span>
           <span>Live Call</span>
@@ -1433,6 +1437,46 @@
           </div>
         </div>
       </section>
+
+      <!-- Page: Maintenance & Logs (M3B) -->
+      <section id="view-maintenance" class="page-view">
+        <div class="panel">
+          <div class="panel-header" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+            <div>
+              <h2 class="panel-title">Cluster Maintenance &amp; Versions</h2>
+              <span id="maint-git-info" class="mono cell-muted" style="font-size:12px;">Branch: - · Commit: -</span>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button class="btn btn-secondary btn-sm" onclick="checkMaintenanceUpdates()">Check for Updates</button>
+              <button id="maint-bench-btn" class="btn btn-secondary btn-sm" onclick="triggerDynamicBenchmark()">Run Benchmark</button>
+              <button id="maint-run-btn" class="btn btn-primary btn-sm" onclick="triggerMaintenanceRun()">Run Maintenance Now</button>
+            </div>
+          </div>
+
+          <h3 class="mono" style="font-size:12px;margin:14px 0 6px;">Staggered Maintenance Schedule (&gt;= 2h Interval)</h3>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead><tr><th>Node</th><th>Node ID</th><th>Daily Slot</th><th>Gap</th></tr></thead>
+              <tbody id="maint-schedule-body"></tbody>
+            </table>
+          </div>
+
+          <h3 class="mono" style="font-size:12px;margin:16px 0 6px;">Dynamic Hardware Benchmark &amp; Role</h3>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead><tr><th>Platform</th><th>CPU Score</th><th>Docker Capable</th><th>Assigned Role</th></tr></thead>
+              <tbody id="maint-benchmark-body"></tbody>
+            </table>
+          </div>
+
+          <div style="display:flex;gap:8px;margin:16px 0 8px;">
+            <button id="maint-tab-audit" class="btn btn-sm btn-primary" onclick="switchMaintLogTab('audit')">Maintenance Audit Log</button>
+            <button id="maint-tab-errors" class="btn btn-sm" onclick="switchMaintLogTab('errors')">Error Traces (error.log)</button>
+          </div>
+          <pre id="maint-audit-log-box" class="log-box mono" style="max-height:260px;overflow-y:auto;font-size:11px;padding:10px;border-radius:6px;"></pre>
+          <pre id="maint-error-log-box" class="log-box mono" style="display:none;max-height:260px;overflow-y:auto;font-size:11px;padding:10px;border-radius:6px;"></pre>
+        </div>
+      </section>
     </main>
   </div>
 
@@ -1847,6 +1891,7 @@
   <script src="/static/js/jobs.js?v=1.8.1"></script>
   <script src="/static/js/storage.js?v=1.8.1"></script>
   <script src="/static/js/domains.js?v=1.8.1"></script>
+  <script src="/static/js/maintenance.js?v=1.8.1"></script>
   <script src="/static/js/live_call.js?v=1.8.1"></script>
 </body>
 </html>
