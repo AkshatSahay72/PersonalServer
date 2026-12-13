@@ -687,6 +687,15 @@ class RouterHTTPHandler(BaseHTTPRequestHandler):
             return True
 
         if route_rec.get("target_type") == "proxy_url":
+            if method in ("GET", "HEAD") and route_rec.get("mode") == "path":
+                rp = str(route_rec.get("path") or "").rstrip("/")
+                if rp and path == rp:
+                    loc = f"{rp}/" + (f"?{query_str}" if query_str else "")
+                    self.send_response(308)
+                    self.send_header("Location", loc)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return True
             base = str(route_rec.get("redirect_url") or "").rstrip("/")
             suffix = rem_path if (rem_path and rem_path != "/") else ""
             target_url = f"{base}{suffix}"
