@@ -171,6 +171,16 @@ def resolve_leader_gateway(nodes_db=None):
     if not leader_ip or leader_ip in ("127.0.0.1", "localhost", "0.0.0.0"):
         return False, None, "NO_VALID_LEADER"
 
+    # Prevent self-forwarding if local registration matches leader_id or leader_ip
+    try:
+        reg_f = RUNTIME_DIR / "registration.json"
+        if reg_f.exists():
+            reg_data = json.loads(reg_f.read_text(encoding="utf-8"))
+            if reg_data.get("node_id") == lease.leader_id or reg_data.get("tailscale_ip") == leader_ip:
+                return True, None, "LOCAL_LEADER"
+    except Exception:
+        pass
+
     leader_gateway_url = f"http://{leader_ip}:{DEFAULT_GATEWAY_PORT}"
     return False, leader_gateway_url, "FOLLOWER"
 
