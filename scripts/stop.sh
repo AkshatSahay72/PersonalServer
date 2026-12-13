@@ -9,6 +9,7 @@ RUNTIME_DIR="$BASE_DIR/runtime"
 NODE_API_PID_FILE="$RUNTIME_DIR/node-api.pid"
 NODE_WORKER_PID_FILE="$RUNTIME_DIR/node-worker.pid"
 CLOUDFLARED_PID_FILE="$RUNTIME_DIR/cloudflared.pid"
+APP_ROUTER_PID_FILE="$RUNTIME_DIR/app-router.pid"
 
 echo "=========================================="
 echo " PersonalServer - Stopping Services"
@@ -81,6 +82,9 @@ node_worker_stopped=$?
 
 stop_process "Cloudflare Tunnel" "$CLOUDFLARED_PID_FILE" "cloudflared"
 cloudflared_stopped=$?
+
+stop_process "App Router" "$APP_ROUTER_PID_FILE" "router/app_router.py"
+app_router_stopped=$?
 
 echo "=========================================="
 if [ $node_api_stopped -eq 0 ] && [ $node_worker_stopped -eq 0 ] && [ $cloudflared_stopped -eq 0 ]; then

@@ -24,12 +24,15 @@ fi
 NODE_API_PID_FILE="$RUNTIME_DIR/node-api.pid"
 NODE_WORKER_PID_FILE="$RUNTIME_DIR/node-worker.pid"
 CLOUDFLARED_PID_FILE="$RUNTIME_DIR/cloudflared.pid"
+APP_ROUTER_PID_FILE="$RUNTIME_DIR/app-router.pid"
 NODE_API_LOG="$LOGS_DIR/node-api.log"
 NODE_WORKER_LOG="$LOGS_DIR/node-worker.log"
 CLOUDFLARED_LOG="$LOGS_DIR/cloudflared.log"
+APP_ROUTER_LOG="$LOGS_DIR/app_router.log"
 TOKEN_FILE="$SECRETS_DIR/cloudflared.token"
 NODE_API_SCRIPT="$BASE_DIR/services/node-api/app.py"
 NODE_AGENT_SCRIPT="$BASE_DIR/agent/node-agent.py"
+APP_ROUTER_SCRIPT="$BASE_DIR/router/app_router.py"
 
 echo "=========================================="
 echo " PersonalServer - Starting Services"
@@ -203,6 +206,33 @@ if [ "$node_worker_running" = false ]; then
             else
                 echo "FAILED to start. Check $NODE_WORKER_LOG"
                 rm -f "$NODE_WORKER_PID_FILE"
+            fi
+        fi
+    fi
+fi
+
+# ------------------------------------------------------------------------------
+# 4. Start App Router (M6 / :8088)
+# ------------------------------------------------------------------------------
+if [ -f "$APP_ROUTER_SCRIPT" ]; then
+    echo -n "Starting App Router... "
+    if [ -f "$APP_ROUTER_PID_FILE" ] && is_pid_running "$(cat "$APP_ROUTER_PID_FILE" 2>/dev/null)" "router/app_router.py"; then
+        echo "already running (PID: $(cat "$APP_ROUTER_PID_FILE"))"
+    else
+        existing_router_pid=$(pgrep -f "router/app_router.py" | head -n 1)
+        if [ -n "$existing_router_pid" ]; then
+            echo "$existing_router_pid" > "$APP_ROUTER_PID_FILE"
+            echo "already running (PID: $existing_router_pid, PID file recovered)"
+        else
+            nohup python "$APP_ROUTER_SCRIPT" </dev/null >> "$APP_ROUTER_LOG" 2>&1 &
+            new_router_pid=$!
+            echo "$new_router_pid" > "$APP_ROUTER_PID_FILE"
+            sleep 1
+            if is_pid_running "$new_router_pid" "router/app_router.py"; then
+                echo "started (PID: $new_router_pid)"
+            else
+                echo "FAILED to start. Check $APP_ROUTER_LOG"
+                rm -f "$APP_ROUTER_PID_FILE"
             fi
         fi
     fi
