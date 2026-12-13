@@ -382,6 +382,15 @@ function stopLiveCallLoops() {
     clearInterval(liveCallFpsTimer);
     liveCallFpsTimer = null;
   }
+  if (liveCallAudioRingNode) {
+    try { liveCallAudioRingNode.disconnect(); } catch (e) {}
+    liveCallAudioRingNode = null;
+  }
+  liveCallAudioRingBuf = null;
+  liveCallAudioRingRead = 0;
+  liveCallAudioRingWrite = 0;
+  liveCallAudioRingCount = 0;
+  liveCallAudioPrebuffering = true;
   if (liveCallAudioPlayContext) {
     try { liveCallAudioPlayContext.close(); } catch (e) {}
     liveCallAudioPlayContext = null;
@@ -424,7 +433,7 @@ function startLiveCallWebSocket(nodeId) {
 
   const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
   const camId = liveCallCurrentFacing === "front" ? "1" : "0";
-  const wsUrl = `${proto}//${window.location.host}/api/nodes/${encodeURIComponent(nodeId)}/live-call/ws?camera_id=${camId}&quality=480p&fps=12&audio=${liveCallMicEnabled ? "true" : "false"}`;
+  const wsUrl = `${proto}//${window.location.host}/api/nodes/${encodeURIComponent(nodeId)}/live-call/ws?camera_id=${camId}&quality=480p&fps=10&audio=${liveCallMicEnabled ? "true" : "false"}`;
 
   let wsOpened = false;
   let fellBack = false;
@@ -525,6 +534,56 @@ function startLiveCallWebSocket(nodeId) {
   };
 }
 
+let liveCallAudioRingNode = null;
+let liveCallAudioRingBuf = null;
+let liveCallAudioRingRead = 0;
+let liveCallAudioRingWrite = 0;
+let liveCallAudioRingCount = 0;
+let liveCallAudioPrebuffering = true;
+
+function _ensureAudioRingPlayer() {
+  if (!liveCallAudioPlayContext || liveCallAudioPlayContext.state === "closed") return false;
+  if (liveCallAudioRingNode && liveCallAudioRingNode.context === liveCallAudioPlayContext) return true;
+
+  const cap = Math.max(24000, Math.round((liveCallAudioPlayContext.sampleRate || 48000) * 1.5));
+  liveCallAudioRingBuf = new Float32Array(cap);
+  liveCallAudioRingRead = 0;
+  liveCallAudioRingWrite = 0;
+  liveCallAudioRingCount = 0;
+  liveCallAudioPrebuffering = true;
+
+  liveCallAudioGainNode = liveCallAudioPlayContext.createGain();
+  liveCallAudioGainNode.gain.value = liveCallListenGain;
+  const compressor = liveCallAudioPlayContext.createDynamicsCompressor();
+  liveCallAudioGainNode.connect(compressor);
+  compressor.connect(liveCallAudioPlayContext.destination);
+
+  liveCallAudioRingNode = liveCallAudioPlayContext.createScriptProcessor(1024, 1, 1);
+  const prebufferSamples = Math.round((liveCallAudioPlayContext.sampleRate || 48000) * 0.06);
+  liveCallAudioRingNode.onaudioprocess = (ev) => {
+    const out = ev.outputBuffer.getChannelData(0);
+    if (liveCallAudioPrebuffering) {
+      if (liveCallAudioRingCount < prebufferSamples) {
+        out.fill(0);
+        return;
+      }
+      liveCallAudioPrebuffering = false;
+    }
+    for (let i = 0; i < out.length; i++) {
+      if (liveCallAudioRingCount > 0) {
+        out[i] = liveCallAudioRingBuf[liveCallAudioRingRead];
+        liveCallAudioRingRead = (liveCallAudioRingRead + 1) % liveCallAudioRingBuf.length;
+        liveCallAudioRingCount--;
+      } else {
+        out[i] = 0;
+        liveCallAudioPrebuffering = true;
+      }
+    }
+  };
+  liveCallAudioRingNode.connect(liveCallAudioGainNode);
+  return true;
+}
+
 function playRawPcmBytes(bytes, sampleRate, channels) {
   try {
     const alignedLen = bytes.byteLength - (bytes.byteLength % 2);
@@ -537,29 +596,30 @@ function playRawPcmBytes(bytes, sampleRate, channels) {
       liveCallAudioPlayContext.resume().catch(() => {});
       return;
     }
-    const audioBuf = liveCallAudioPlayContext.createBuffer(channels, numSamples, sampleRate);
-    for (let ch = 0; ch < channels; ch++) {
-      const channelData = audioBuf.getChannelData(ch);
-      for (let i = 0; i < numSamples; i++) {
-        channelData[i] = int16[i * channels + ch] / 32768.0;
+    if (!_ensureAudioRingPlayer()) return;
+
+    const ctxSr = liveCallAudioPlayContext.sampleRate || sampleRate;
+    const ratio = sampleRate / ctxSr;
+    const outCount = Math.max(1, Math.round(numSamples / ratio));
+    const cap = liveCallAudioRingBuf.length;
+    const maxLead = Math.round(ctxSr * 0.4);
+    if (liveCallAudioRingCount > maxLead) {
+      const drop = liveCallAudioRingCount - Math.round(ctxSr * 0.08);
+      liveCallAudioRingRead = (liveCallAudioRingRead + drop) % cap;
+      liveCallAudioRingCount -= drop;
+    }
+
+    for (let i = 0; i < outCount; i++) {
+      const srcIdx = Math.min(numSamples - 1, Math.floor(i * ratio)) * channels;
+      const sample = int16[srcIdx] / 32768.0;
+      liveCallAudioRingBuf[liveCallAudioRingWrite] = sample;
+      liveCallAudioRingWrite = (liveCallAudioRingWrite + 1) % cap;
+      if (liveCallAudioRingCount < cap) {
+        liveCallAudioRingCount++;
+      } else {
+        liveCallAudioRingRead = (liveCallAudioRingRead + 1) % cap;
       }
     }
-    const source = liveCallAudioPlayContext.createBufferSource();
-    source.buffer = audioBuf;
-    if (!liveCallAudioGainNode || liveCallAudioGainNode.context !== liveCallAudioPlayContext) {
-      liveCallAudioGainNode = liveCallAudioPlayContext.createGain();
-      liveCallAudioGainNode.gain.value = liveCallListenGain;
-      const compressor = liveCallAudioPlayContext.createDynamicsCompressor();
-      liveCallAudioGainNode.connect(compressor);
-      compressor.connect(liveCallAudioPlayContext.destination);
-    }
-    source.connect(liveCallAudioGainNode);
-    const currentTime = liveCallAudioPlayContext.currentTime;
-    if (liveCallAudioNextPlayTime < currentTime || (liveCallAudioNextPlayTime - currentTime) > 0.35) {
-      liveCallAudioNextPlayTime = currentTime + 0.025;
-    }
-    source.start(liveCallAudioNextPlayTime);
-    liveCallAudioNextPlayTime += audioBuf.duration;
   } catch (err) {
     console.debug("Error playing PCM bytes:", err);
   }

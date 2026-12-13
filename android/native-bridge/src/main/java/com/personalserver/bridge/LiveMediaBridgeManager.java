@@ -1014,6 +1014,12 @@ public class LiveMediaBridgeManager {
                 }
                 audioTrack.play();
                 speakerActive.set(true);
+                try {
+                    AudioManager am = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
+                    if (am != null) {
+                        am.setSpeakerphoneOn(true);
+                    }
+                } catch (Exception ignored) {}
                 Log.i(TAG, "AudioTrack initialized for speaker playback with volume: " + speakerVolume);
             }
         } catch (Exception e) {
@@ -1061,6 +1067,12 @@ public class LiveMediaBridgeManager {
             } catch (Exception ignored) {}
             audioTrack = null;
         }
+        try {
+            AudioManager am = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
+            if (am != null) {
+                am.setSpeakerphoneOn(false);
+            }
+        } catch (Exception ignored) {}
     }
 
     // =========================================================================

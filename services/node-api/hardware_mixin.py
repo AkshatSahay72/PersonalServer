@@ -44,7 +44,7 @@ class HardwareMixin:
         if not cur_sess or cur_sess.state.value != "ACTIVE" or not mgr.live_call.is_active():
             preset_q = query.get("quality", ["480p"])[0] or "480p"
             cam_id = query.get("camera_id", ["0"])[0] or "0"
-            target_fps = int(query.get("fps", [15])[0] or 15)
+            target_fps = int(query.get("fps", [10])[0] or 10)
             enable_aud = query.get("audio", ["true"])[0].lower() in ("1", "true", "yes")
             start_res = mgr.live_call.start_session(
                 parameters={
@@ -53,7 +53,7 @@ class HardwareMixin:
                     "fps": target_fps,
                     "audio_enabled": enable_aud,
                     "speaker_enabled": True,
-                    "jpeg_quality": 60,
+                    "jpeg_quality": 45,
                 },
                 timeout_sec=86400.0,
             )
@@ -63,23 +63,31 @@ class HardwareMixin:
                 ws.close()
                 return True
 
-        audio_q = collections.deque(maxlen=15)
+        audio_q = collections.deque(maxlen=20)
+        audio_ev = threading.Event()
 
         def _on_audio(pcm_bytes: bytes, sr: int, ch: int):
             if not ws.closed and pcm_bytes:
                 audio_q.append((pcm_bytes, sr, ch))
+                audio_ev.set()
 
         mgr.live_call._audio_listeners.append(_on_audio)
         stop_ev = threading.Event()
-        target_fps_val = max(1, min(20, int(query.get("fps", [12])[0] or 12)))
+        target_fps_val = max(1, min(15, int(query.get("fps", [10])[0] or 10)))
         min_frame_interval = 1.0 / float(target_fps_val)
 
-        def _drain_audio():
-            while audio_q and not ws.closed:
-                pcm, sr, ch = audio_q.popleft()
-                hdr = b"\x02" + struct.pack(">HB", int(sr), int(ch))
-                ws.send_binary(hdr + pcm)
-                mgr.live_call.mark_frame_consumed()
+        def _audio_writer_loop():
+            try:
+                while not stop_ev.is_set() and not ws.closed:
+                    while audio_q and not ws.closed:
+                        pcm, sr, ch = audio_q.popleft()
+                        hdr = b"\x02" + struct.pack(">HB", int(sr), int(ch))
+                        ws.send_binary(hdr + pcm)
+                        mgr.live_call.mark_frame_consumed()
+                    audio_ev.wait(timeout=0.05)
+                    audio_ev.clear()
+            except Exception:
+                stop_ev.set()
 
         def _writer_loop():
             last_ts = 0.0
@@ -93,12 +101,8 @@ class HardwareMixin:
                         ws.send_text(json.dumps({"type": "terminated", "reason": "Session ended"}))
                         break
 
-                    # Always prioritize queued mic audio first
-                    _drain_audio()
-
                     now_t = time.time()
-                    # Adaptive pacing: respect target FPS and back off slightly if socket send stalled
-                    adaptive_gap = max(min_frame_interval, last_send_dur * 1.15)
+                    adaptive_gap = max(min_frame_interval, last_send_dur * 1.2)
                     if (now_t - last_sent_t) >= adaptive_gap:
                         frame, ts = mgr.live_call.get_latest_frame_with_timestamp()
                         if frame and ts > last_ts:
@@ -108,7 +112,6 @@ class HardwareMixin:
                             t_send0 = time.monotonic()
                             ws.send_binary(b"\x01" + frame)
                             last_send_dur = time.monotonic() - t_send0
-                            _drain_audio()
 
                     if now_t - last_status_t >= 2.0:
                         last_status_t = now_t
@@ -119,6 +122,8 @@ class HardwareMixin:
             except Exception:
                 stop_ev.set()
 
+        audio_t = threading.Thread(target=_audio_writer_loop, daemon=True, name="LiveCallWSAudioWriter")
+        audio_t.start()
         writer_t = threading.Thread(target=_writer_loop, daemon=True, name="LiveCallWSWriter")
         writer_t.start()
 
