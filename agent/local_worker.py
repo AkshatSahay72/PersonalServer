@@ -683,6 +683,59 @@ class LocalWorker:
             now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
             hw = probe_hardware_resources()
 
+            # Collect live OS/CPU/RAM/storage/battery/network telemetry
+            telem = {}
+            try:
+                from config.node_telemetry import collect_comprehensive_telemetry
+                telem = collect_comprehensive_telemetry()
+            except Exception:
+                telem = {}
+
+            cpu_pct = float((telem.get("cpu_details") or {}).get("utilization_percent") or 0.0)
+            mem_str = f"{hw['ram_mb']}M"
+            mem_details = None
+            uptime_str = "N/A"
+            if sys.platform == "win32":
+                try:
+                    import ctypes
+                    up_ms = ctypes.windll.kernel32.GetTickCount64()
+                    uptime_str = f"{up_ms // 3600000}h {(up_ms % 3600000) // 60000}m"
+                    class MEMORYSTATUSEX(ctypes.Structure):
+                        _fields_ = [
+                            ("dwLength", ctypes.c_ulong),
+                            ("dwMemoryLoad", ctypes.c_ulong),
+                            ("ullTotalPhys", ctypes.c_ulonglong),
+                            ("ullAvailPhys", ctypes.c_ulonglong),
+                            ("ullTotalPageFile", ctypes.c_ulonglong),
+                            ("ullAvailPageFile", ctypes.c_ulonglong),
+                            ("ullTotalVirtual", ctypes.c_ulonglong),
+                            ("ullAvailVirtual", ctypes.c_ulonglong),
+                            ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+                        ]
+                    ms = MEMORYSTATUSEX()
+                    ms.dwLength = ctypes.sizeof(MEMORYSTATUSEX)
+                    if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(ms)):
+                        tot_gb = ms.ullTotalPhys / (1024 ** 3)
+                        used_gb = (ms.ullTotalPhys - ms.ullAvailPhys) / (1024 ** 3)
+                        avail_gb = ms.ullAvailPhys / (1024 ** 3)
+                        mem_str = f"{used_gb:.1f}G/{tot_gb:.1f}G"
+                        mem_details = {"total": f"{tot_gb:.1f}G", "used": f"{used_gb:.1f}G", "available": f"{avail_gb:.1f}G"}
+                except Exception:
+                    pass
+
+            stor_str = f"{hw['storage_gb']}G"
+            stor_details = None
+            try:
+                du = shutil.disk_usage(str(BASE_DIR))
+                tot_g = du.total / (1024 ** 3)
+                used_g = du.used / (1024 ** 3)
+                free_g = du.free / (1024 ** 3)
+                pct_u = round((du.used / du.total) * 100, 1) if du.total else 0.0
+                stor_str = f"{used_g:.0f}G/{tot_g:.0f}G ({pct_u}%)"
+                stor_details = {"total": f"{tot_g:.0f}G", "used": f"{used_g:.0f}G", "available": f"{free_g:.0f}G", "used_percent": f"{pct_u}%"}
+            except Exception:
+                pass
+
             # Periodically refresh capability verification probes
             try:
                 probe_data = run_capability_probes(self.advertised_capabilities)
@@ -701,12 +754,22 @@ class LocalWorker:
                 "probe_results": dict(self.probe_results),
                 "services": {"local_worker": "running"},
                 "workloads": {"active_jobs": 0},
+                "battery": telem.get("battery", {}),
+                "network": telem.get("network", {}),
+                "cpu_details": telem.get("cpu_details", {}),
+                "thermals": telem.get("thermals", {}),
                 "system": {
                     "cpu_cores": hw["cpu_cores"],
-                    "cpu_percent": 0.0,
-                    "memory": f"{hw['ram_mb']}M",
-                    "storage": f"{hw['storage_gb']}G",
-                    "uptime": "N/A"
+                    "cpu_percent": cpu_pct,
+                    "memory": mem_str,
+                    "memory_details": mem_details,
+                    "storage": stor_str,
+                    "storage_details": stor_details,
+                    "uptime": uptime_str,
+                    "battery": telem.get("battery", {}),
+                    "network": telem.get("network", {}),
+                    "cpu_details": telem.get("cpu_details", {}),
+                    "thermals": telem.get("thermals", {}),
                 }
             }
 
