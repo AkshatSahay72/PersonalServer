@@ -83,6 +83,7 @@ public class LiveMediaBridgeManager {
     private volatile long lastBroadcastFrameTs = 0L;
     private volatile boolean isMicMuted = false;
     private volatile boolean isSpeakerMuted = false;
+    private volatile boolean isFlashEnabled = false;
     private volatile float speakerVolume = 1.0f;
     private volatile LiveCallNotificationListener notificationListener;
     private PowerManager.WakeLock sessionWakeLock;
@@ -90,6 +91,7 @@ public class LiveMediaBridgeManager {
     // Camera2 components
     private CameraDevice cameraDevice;
     private CameraCaptureSession captureSession;
+    private CaptureRequest.Builder previewRequestBuilder;
     private ImageReader imageReader;
     private HandlerThread cameraThread;
     private Handler cameraHandler;
@@ -388,6 +390,8 @@ public class LiveMediaBridgeManager {
 
         isSessionActive = false;
         activeSessionId = null;
+        isFlashEnabled = false;
+        previewRequestBuilder = null;
 
         if (notificationListener != null) {
             notificationListener.onLiveCallStateChanged(false, sid, "Live call ended");
@@ -458,7 +462,25 @@ public class LiveMediaBridgeManager {
                 if (!newCam.equals(activeCameraId)) {
                     Log.i(TAG, "Switching camera from " + activeCameraId + " to " + newCam);
                     activeCameraId = newCam;
+                    if (!"0".equals(activeCameraId)) {
+                        isFlashEnabled = false;
+                    }
                     needsReinit = true;
+                }
+            }
+            if (params.has("flash") || params.has("torch")) {
+                boolean wantFlash = params.optBoolean("flash", params.optBoolean("torch", isFlashEnabled));
+                isFlashEnabled = wantFlash && "0".equals(activeCameraId);
+                if (!needsReinit && captureSession != null && previewRequestBuilder != null) {
+                    try {
+                        previewRequestBuilder.set(
+                                CaptureRequest.FLASH_MODE,
+                                isFlashEnabled ? CaptureRequest.FLASH_MODE_TORCH : CaptureRequest.FLASH_MODE_OFF
+                        );
+                        captureSession.setRepeatingRequest(previewRequestBuilder.build(), null, cameraHandler);
+                    } catch (Exception e) {
+                        Log.w(TAG, "Failed updating flash torch mode: " + e.getMessage());
+                    }
                 }
             }
 
@@ -514,6 +536,7 @@ public class LiveMediaBridgeManager {
             res.put("mic_muted", isMicMuted);
             res.put("speaker_muted", isSpeakerMuted);
             res.put("speaker_volume", (double) speakerVolume);
+            res.put("flash_enabled", isFlashEnabled);
             return res;
         }
     }
@@ -778,9 +801,16 @@ public class LiveMediaBridgeManager {
         }
         try {
             CaptureRequest.Builder builder = cameraDevice.createCaptureRequest(CameraDevice.TEMPLATE_RECORD);
+            previewRequestBuilder = builder;
             builder.addTarget(imageReader.getSurface());
             builder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE);
             builder.set(CaptureRequest.JPEG_QUALITY, (byte) currentJpegQuality);
+            builder.set(
+                    CaptureRequest.FLASH_MODE,
+                    (isFlashEnabled && "0".equals(activeCameraId))
+                            ? CaptureRequest.FLASH_MODE_TORCH
+                            : CaptureRequest.FLASH_MODE_OFF
+            );
 
             // Configure AE Target FPS range if available
             CameraManager cm = (CameraManager) context.getSystemService(Context.CAMERA_SERVICE);

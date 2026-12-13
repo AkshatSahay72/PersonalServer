@@ -511,6 +511,7 @@ class LiveCallProvider:
                 "camera_facing": facing,
                 "mic_active": mic_active,
                 "speaker_active": speaker_active,
+                "flash_enabled": bool(self.current_session.extra_data.get("flash_enabled", False)) if self.current_session else False,
                 "session": self.current_session.to_dict() if self.current_session else None,
                 "has_frame": self._latest_jpeg_frame is not None,
                 "frame_timestamp": self._frame_timestamp,
@@ -532,9 +533,17 @@ class LiveCallProvider:
             if "camera" in params:
                 session.camera_id = "1" if params["camera"] == "front" else "0"
                 params["camera_id"] = session.camera_id
+                if session.camera_id != "0":
+                    session.extra_data["flash_enabled"] = False
             if "camera_id" in params:
                 session.camera_id = str(params["camera_id"])
                 params["camera_id"] = session.camera_id
+                if session.camera_id != "0":
+                    session.extra_data["flash_enabled"] = False
+            if "flash" in params or "torch" in params:
+                want_flash = bool(params.get("flash", params.get("torch", False)))
+                session.extra_data["flash_enabled"] = want_flash and (session.camera_id == "0")
+                params["flash"] = session.extra_data["flash_enabled"]
             if "with_mic" in params:
                 session.mic_muted = not bool(params["with_mic"])
                 params["mute_mic"] = session.mic_muted

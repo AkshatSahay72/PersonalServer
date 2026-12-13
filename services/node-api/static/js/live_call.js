@@ -180,6 +180,8 @@ function updateCallControlsUI(isActive) {
   const startBtn = document.getElementById("call-start-btn");
   const endBtn = document.getElementById("call-end-btn");
   const switchCamBtn = document.getElementById("call-switch-cam-btn");
+  const flashBtn = document.getElementById("call-flash-btn");
+  const nightBtn = document.getElementById("call-night-btn");
   const toggleMicBtn = document.getElementById("call-toggle-mic-btn");
   const talkBtn = document.getElementById("call-talk-btn");
   const deviceSelect = document.getElementById("call-device-select");
@@ -197,6 +199,8 @@ function updateCallControlsUI(isActive) {
     if (startBtn) startBtn.style.display = "none";
     if (endBtn) endBtn.style.display = "inline-flex";
     if (switchCamBtn) switchCamBtn.style.display = "inline-flex";
+    if (flashBtn) flashBtn.style.display = "inline-flex";
+    if (nightBtn) nightBtn.style.display = "inline-flex";
     if (toggleMicBtn) toggleMicBtn.style.display = "inline-flex";
     if (talkBtn) talkBtn.style.display = "inline-flex";
     if (volControls) volControls.style.display = "inline-flex";
@@ -217,6 +221,14 @@ function updateCallControlsUI(isActive) {
     }
     if (endBtn) endBtn.style.display = "none";
     if (switchCamBtn) switchCamBtn.style.display = "none";
+    if (flashBtn) flashBtn.style.display = "none";
+    if (nightBtn) nightBtn.style.display = "none";
+    liveCallFlashEnabled = false;
+    liveCallNightVisionEnabled = false;
+    const flashLbl = document.getElementById("call-flash-label");
+    if (flashLbl) flashLbl.textContent = "🔦 Flash Off";
+    const nightLbl = document.getElementById("call-night-label");
+    if (nightLbl) nightLbl.textContent = "🌙 Night Vision";
     if (toggleMicBtn) toggleMicBtn.style.display = "none";
     if (talkBtn) talkBtn.style.display = "none";
     if (volControls) volControls.style.display = "none";
@@ -224,6 +236,7 @@ function updateCallControlsUI(isActive) {
     if (placeholder) placeholder.style.display = "flex";
     if (videoStream) {
       videoStream.style.display = "none";
+      videoStream.style.filter = "";
       if (videoStream.src && videoStream.src.startsWith("blob:")) {
         URL.revokeObjectURL(videoStream.src);
       }
@@ -885,6 +898,43 @@ function handleRemoteSessionTermination(reason) {
   updateCallControlsUI(false);
   showCallError(reason || "Live call session was terminated by remote device or timeout.");
 }
+
+let liveCallFlashEnabled = false;
+let liveCallNightVisionEnabled = false;
+
+window.toggleCallFlash = async function() {
+  if (!activeLiveCallSession) return;
+  const nodeId = activeLiveCallSession.nodeId;
+  const nextFlash = !liveCallFlashEnabled;
+  const btn = document.getElementById("call-flash-btn");
+  const lbl = document.getElementById("call-flash-label");
+  if (btn) btn.disabled = true;
+  try {
+    const res = await _liveCallUpdateWithRetry(nodeId, { flash: nextFlash, torch: nextFlash });
+    if (res && res.success) {
+      liveCallFlashEnabled = nextFlash;
+      if (lbl) lbl.textContent = nextFlash ? "🔦 Flash On" : "🔦 Flash Off";
+    }
+  } catch (err) {
+    showCallError(`Flash toggle failed: ${err.message}`);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+};
+
+window.toggleNightVision = function() {
+  liveCallNightVisionEnabled = !liveCallNightVisionEnabled;
+  const videoStream = document.getElementById("call-video-stream");
+  const lbl = document.getElementById("call-night-label");
+  if (videoStream) {
+    videoStream.style.filter = liveCallNightVisionEnabled
+      ? "brightness(1.85) contrast(1.45) saturate(0.25) sepia(0.85) hue-rotate(70deg)"
+      : "";
+  }
+  if (lbl) {
+    lbl.textContent = liveCallNightVisionEnabled ? "🌙 Night Vision: ON" : "🌙 Night Vision";
+  }
+};
 
 async function switchCallCamera() {
   if (!activeLiveCallSession) return;
