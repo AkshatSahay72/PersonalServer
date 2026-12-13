@@ -115,6 +115,11 @@ def atomic_save_json(target_file: Path, backup_file: Path, data: dict, lock: thr
 
             temp_file.replace(target_file)
             _fsync_dir(target_file.parent)
+            try:
+                from controller.stores.sqlite_store import sqlite_save_store
+                sqlite_save_store(target_file.parent / "personalserver.db", target_file.stem, data)
+            except Exception:
+                pass
         finally:
             if temp_file.exists():
                 try:

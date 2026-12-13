@@ -130,6 +130,9 @@ INTEGRATION_TEST_FILES = [
     "tests/deployment/test_r8_lifecycle_hardening.py",
     "tests/deployment/test_r9_interface_acceptance.py",
     "tests/ha/test_j6_quorum_consensus.py",
+    "tests/ha/test_cloudflared_token_sync.py",
+    "tests/unit/test_m6_domain_routes.py",
+    "tests/unit/test_m3a_hygiene_and_sqlite.py",
     "tests/integration/test_vivo_cctv_streaming.py",
 ]
 

@@ -10,11 +10,50 @@ for registration, scheduling, job attempts, worker failures, and recovery.
 import os
 import re
 import json
+import logging
+import logging.handlers
 import secrets
 from datetime import datetime, timezone
 from collections import deque
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 from threading import Lock
+
+DEFAULT_LOG_MAX_BYTES = 5 * 1024 * 1024  # 5 MB
+DEFAULT_LOG_BACKUP_COUNT = 3
+
+
+def rotate_file_if_oversized(log_path: Any, max_bytes: int = DEFAULT_LOG_MAX_BYTES, backup_count: int = DEFAULT_LOG_BACKUP_COUNT) -> bool:
+    """Rotates a plain log file (.1 .. .N) when its size exceeds max_bytes."""
+    p = Path(log_path)
+    try:
+        if not p.exists() or p.stat().st_size < max_bytes:
+            return False
+        for i in range(backup_count, 0, -1):
+            src = p if i == 1 else p.with_name(f"{p.name}.{i - 1}")
+            dst = p.with_name(f"{p.name}.{i}")
+            if i == backup_count and dst.exists():
+                dst.unlink()
+            if src.exists():
+                os.replace(src, dst)
+        return True
+    except Exception:
+        return False
+
+
+def get_rotating_file_logger(name: str, log_path: Any, max_bytes: int = DEFAULT_LOG_MAX_BYTES, backup_count: int = DEFAULT_LOG_BACKUP_COUNT) -> logging.Logger:
+    """Returns a stdlib Logger backed by RotatingFileHandler (5MB x 3 backups)."""
+    p = Path(log_path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    lg = logging.getLogger(name)
+    lg.setLevel(logging.INFO)
+    if not any(isinstance(h, logging.handlers.RotatingFileHandler) and Path(h.baseFilename) == p.resolve() for h in lg.handlers):
+        handler = logging.handlers.RotatingFileHandler(
+            str(p), maxBytes=max_bytes, backupCount=backup_count, encoding="utf-8"
+        )
+        handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(message)s"))
+        lg.addHandler(handler)
+    return lg
 
 # Patterns for scrubbing tokens and credentials from free text
 SENSITIVE_TEXT_PATTERNS = [

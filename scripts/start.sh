@@ -12,6 +12,26 @@ SECRETS_DIR="$CONFIG_DIR/secrets"
 
 mkdir -p "$RUNTIME_DIR" "$LOGS_DIR"
 
+rotate_log_if_needed() {
+    local f="$1"
+    local max_bytes=5242880
+    if [ -f "$f" ]; then
+        local sz
+        sz=$(wc -c < "$f" 2>/dev/null || echo 0)
+        if [ "$sz" -ge "$max_bytes" ]; then
+            [ -f "$f.3" ] && rm -f "$f.3"
+            [ -f "$f.2" ] && mv -f "$f.2" "$f.3"
+            [ -f "$f.1" ] && mv -f "$f.1" "$f.2"
+            mv -f "$f" "$f.1"
+        fi
+    fi
+}
+
+rotate_log_if_needed "$LOGS_DIR/node-api.log"
+rotate_log_if_needed "$LOGS_DIR/node-worker.log"
+rotate_log_if_needed "$LOGS_DIR/cloudflared.log"
+rotate_log_if_needed "$LOGS_DIR/app_router.log"
+
 # Auto-snapshot persistent data & secrets outside the git repository
 BACKUP_DIR="${HOME:-/tmp}/PersonalServerBackups/latest"
 if [ -d "$BASE_DIR/controller/data" ] || [ -d "$SECRETS_DIR" ]; then

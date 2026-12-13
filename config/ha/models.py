@@ -192,22 +192,38 @@ class LeaderLease:
         leader_url: str = "",
         lease_expires_at: float = 0.0,
         state_version: int = 0,
-        last_renewed_at: Optional[str] = None
+        last_renewed_at: Optional[str] = None,
+        ttl_sec: Optional[float] = None,
     ):
         self.term = int(term)
         self.leader_id = str(leader_id)
         self.leader_url = str(leader_url).rstrip("/")
-        self.lease_expires_at = float(lease_expires_at)
+        if ttl_sec is not None:
+            remaining = float(ttl_sec)
+            self.lease_expires_at = time.time() + remaining
+        else:
+            self.lease_expires_at = float(lease_expires_at)
+            remaining = (self.lease_expires_at - time.time()) if self.lease_expires_at > 0 else -1.0
+        self._last_wall_expiry = self.lease_expires_at
+        self._mono_deadline = time.monotonic() + remaining
         self.state_version = int(state_version)
         self.last_renewed_at = last_renewed_at or get_current_iso_timestamp()
 
+    def _sync_mono_if_wall_mutated(self) -> None:
+        if abs(self.lease_expires_at - self._last_wall_expiry) > 1e-6:
+            remaining = self.lease_expires_at - time.time()
+            self._mono_deadline = time.monotonic() + remaining
+            self._last_wall_expiry = self.lease_expires_at
+
     def is_valid(self, grace_sec: float = 0.0) -> bool:
-        """Returns True if the lease has not expired."""
-        return (time.time() - grace_sec) < self.lease_expires_at
+        """Returns True if the lease has not expired (using monotonic clock)."""
+        self._sync_mono_if_wall_mutated()
+        return (time.monotonic() - grace_sec) < self._mono_deadline
 
     def time_remaining_sec(self) -> float:
-        """Returns remaining seconds before the lease expires (or 0.0)."""
-        return max(0.0, self.lease_expires_at - time.time())
+        """Returns remaining seconds before the lease expires (using monotonic clock)."""
+        self._sync_mono_if_wall_mutated()
+        return max(0.0, self._mono_deadline - time.monotonic())
 
     def to_dict(self) -> Dict[str, Any]:
         return {
