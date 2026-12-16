@@ -182,6 +182,7 @@ function updateCallControlsUI(isActive) {
   const switchCamBtn = document.getElementById("call-switch-cam-btn");
   const flashBtn = document.getElementById("call-flash-btn");
   const nightBtn = document.getElementById("call-night-btn");
+  const rotateBtn = document.getElementById("call-rotate-btn");
   const toggleMicBtn = document.getElementById("call-toggle-mic-btn");
   const talkBtn = document.getElementById("call-talk-btn");
   const deviceSelect = document.getElementById("call-device-select");
@@ -201,6 +202,8 @@ function updateCallControlsUI(isActive) {
     if (switchCamBtn) switchCamBtn.style.display = "inline-flex";
     if (flashBtn) flashBtn.style.display = "inline-flex";
     if (nightBtn) nightBtn.style.display = "inline-flex";
+    if (rotateBtn) rotateBtn.style.display = "inline-flex";
+    applyLiveCallRotation();
     if (toggleMicBtn) toggleMicBtn.style.display = "inline-flex";
     if (talkBtn) talkBtn.style.display = "inline-flex";
     if (volControls) volControls.style.display = "inline-flex";
@@ -223,12 +226,16 @@ function updateCallControlsUI(isActive) {
     if (switchCamBtn) switchCamBtn.style.display = "none";
     if (flashBtn) flashBtn.style.display = "none";
     if (nightBtn) nightBtn.style.display = "none";
+    if (rotateBtn) rotateBtn.style.display = "none";
     liveCallFlashEnabled = false;
     liveCallNightVisionEnabled = false;
+    liveCallRotationDeg = 0;
     const flashLbl = document.getElementById("call-flash-label");
     if (flashLbl) flashLbl.textContent = "🔦 Flash Off";
     const nightLbl = document.getElementById("call-night-label");
     if (nightLbl) nightLbl.textContent = "🌙 Night Vision";
+    const rotLbl = document.getElementById("call-rotate-label");
+    if (rotLbl) rotLbl.textContent = "↻ Rotate";
     if (toggleMicBtn) toggleMicBtn.style.display = "none";
     if (talkBtn) talkBtn.style.display = "none";
     if (volControls) volControls.style.display = "none";
@@ -237,6 +244,7 @@ function updateCallControlsUI(isActive) {
     if (videoStream) {
       videoStream.style.display = "none";
       videoStream.style.filter = "";
+      videoStream.style.transform = "";
       if (videoStream.src && videoStream.src.startsWith("blob:")) {
         URL.revokeObjectURL(videoStream.src);
       }
@@ -309,6 +317,13 @@ async function startLiveCallSession() {
       facing: liveCallCurrentFacing,
       micEnabled: liveCallMicEnabled
     };
+
+    try {
+      const savedRot = Number(localStorage.getItem(`ps_livecall_rot_${nodeId}`) || 0);
+      liveCallRotationDeg = [0, 90, 180, 270].includes(savedRot) ? savedRot : 0;
+    } catch (_) {
+      liveCallRotationDeg = 0;
+    }
 
     updateCallControlsUI(true);
     startLiveCallDurationTimer();
@@ -961,6 +976,39 @@ function handleRemoteSessionTermination(reason) {
 
 let liveCallFlashEnabled = false;
 let liveCallNightVisionEnabled = false;
+let liveCallRotationDeg = 0;
+
+function applyLiveCallRotation() {
+  const img = document.getElementById("call-video-stream");
+  const lbl = document.getElementById("call-rotate-label");
+  if (lbl) {
+    lbl.textContent = liveCallRotationDeg ? `↻ Rotate (${liveCallRotationDeg}°)` : "↻ Rotate";
+  }
+  if (!img) return;
+  if (liveCallRotationDeg === 90 || liveCallRotationDeg === 270) {
+    const vp = img.parentElement;
+    const vw = (vp && vp.clientWidth) ? vp.clientWidth : 640;
+    const vh = (vp && vp.clientHeight) ? vp.clientHeight : 360;
+    const iw = img.offsetWidth || vw;
+    const ih = img.offsetHeight || vh;
+    const scale = Math.min(vw / Math.max(1, ih), vh / Math.max(1, iw), 1);
+    img.style.transform = `rotate(${liveCallRotationDeg}deg) scale(${scale.toFixed(3)})`;
+  } else if (liveCallRotationDeg === 180) {
+    img.style.transform = "rotate(180deg)";
+  } else {
+    img.style.transform = "";
+  }
+}
+
+window.rotateLiveCallVideo = function() {
+  liveCallRotationDeg = (liveCallRotationDeg + 90) % 360;
+  if (activeLiveCallSession && activeLiveCallSession.nodeId) {
+    try {
+      localStorage.setItem(`ps_livecall_rot_${activeLiveCallSession.nodeId}`, String(liveCallRotationDeg));
+    } catch (_) {}
+  }
+  applyLiveCallRotation();
+};
 
 window.toggleCallFlash = async function() {
   if (!activeLiveCallSession) return;
