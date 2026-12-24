@@ -87,6 +87,7 @@ function navigate() {
     apps: { main: "Applications", sub: "Containerized application manager" },
     domains: { main: "Domains & Routes", sub: "Cloudflare & reverse-proxy routing" },
     maintenance: { main: "Maintenance & Logs", sub: "Staggered maintenance, benchmarks & error traces" },
+    warnings: { main: "Warnings", sub: "Cluster alerts, recovery hints & login activity" },
     settings: { main: "Settings", sub: "Cluster configuration" },
     "live-call": { main: "Live Call", sub: "On-demand camera & two-way audio communication" },
     hardware: { main: "Hardware & Sensors", sub: "Dynamic node capabilities, telemetry & live sensors" }
@@ -100,6 +101,7 @@ function navigate() {
   loadPlatformConfig();
   updateHAStatus();
   if (typeof window.refreshClusterStatusBadge === "function") window.refreshClusterStatusBadge();
+  if (typeof window.refreshWarningsBadge === "function") window.refreshWarningsBadge();
   if (hash === "dashboard") loadDashboard();
   else if (hash === "nodes") loadNodes();
   else if (hash === "jobs") loadJobs();
@@ -112,6 +114,8 @@ function navigate() {
     if (typeof loadDomains === "function") loadDomains();
   } else if (hash === "maintenance") {
     if (typeof loadMaintenance === "function") loadMaintenance();
+  } else if (hash === "warnings") {
+    if (typeof window.loadWarnings === "function") window.loadWarnings();
   } else if (hash === "live-call") {
     loadLiveCall();
   } else if (hash === "hardware") {

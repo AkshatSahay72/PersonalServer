@@ -7,7 +7,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <link rel="manifest" href="/manifest.json">
   <title>PersonalServer - Server Console</title>
-  <link rel="stylesheet" href="/static/style.css?v=1.9.1">
+  <link rel="stylesheet" href="/static/style.css?v=1.9.0">
 </head>
 <body>
   <div class="app-layout">
@@ -50,6 +50,10 @@
         <a href="#maintenance" class="nav-link" data-page="maintenance">
           <span class="nav-icon mono">*</span>
           <span>Maintenance</span>
+        </a>
+        <a href="#warnings" class="nav-link" data-page="warnings">
+          <span class="nav-icon mono">!</span>
+          <span>Warnings</span>
         </a>
         <a href="#live-call" class="nav-link" data-page="live-call">
           <span class="nav-icon mono">◎</span>
@@ -97,6 +101,7 @@
             <span class="ha-header-term" id="ha-header-term">Term: -</span>
             <span class="ha-header-status-badge ha-status-unknown" id="ha-header-status">Checking...</span>
           </button>
+          <a href="#warnings" id="topbar-warnings-badge" class="btn btn-sm warnings-badge" style="display:none">0 warnings</a>
           <span id="topbar-ha-status" style="display:none"></span>
           <div class="topbar-meta-item">
             <span class="cell-muted">Cluster:</span>
@@ -116,6 +121,7 @@
 
       <!-- 1. DASHBOARD VIEW -->
       <section id="view-dashboard" class="page-view active">
+        <div id="dash-warnings-strip" class="warnings-strip" style="display:none"></div>
         <!-- Compact Summary Row -->
         <div class="summary-strip">
           <div class="summary-col">
@@ -868,6 +874,70 @@
             <div class="detail-grid mono" id="storage-props-grid">
               <!-- Dynamic -->
             </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- WARNINGS & LOGIN ACTIVITY VIEW -->
+      <section id="view-warnings" class="page-view">
+        <div class="section-card">
+          <div class="section-header">
+            <div>
+              <span class="section-title">Warnings</span>
+              <span id="warnings-meta" class="mono cell-muted" style="margin-left:10px;">0 active</span>
+            </div>
+            <div style="display:flex; gap:6px; flex-wrap:wrap;" id="warnings-filter-bar">
+              <button type="button" class="btn btn-sm btn-primary" data-wf="all" onclick="setWarningsFilter('all')">All</button>
+              <button type="button" class="btn btn-sm" data-wf="active" onclick="setWarningsFilter('active')">Active</button>
+              <button type="button" class="btn btn-sm" data-wf="acknowledged" onclick="setWarningsFilter('acknowledged')">Acknowledged</button>
+              <button type="button" class="btn btn-sm" data-wf="resolved" onclick="setWarningsFilter('resolved')">Resolved</button>
+              <button type="button" class="btn btn-sm" data-wf="critical" onclick="setWarningsFilter('critical')">Critical</button>
+              <button type="button" class="btn btn-sm" data-wf="warning" onclick="setWarningsFilter('warning')">Warning</button>
+              <button type="button" class="btn btn-sm" onclick="loadWarnings()">Refresh</button>
+            </div>
+          </div>
+          <div class="table-container">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Severity</th>
+                  <th>State</th>
+                  <th>Warning</th>
+                  <th>Node</th>
+                  <th>Count</th>
+                  <th>Last seen</th>
+                  <th style="text-align:right;">Action</th>
+                </tr>
+              </thead>
+              <tbody id="warnings-tbody">
+                <tr><td colspan="7" class="cell-muted" style="text-align:center; padding:20px;">Loading warnings...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="section-card">
+          <div class="section-header">
+            <span class="section-title">Login Activity</span>
+            <span class="mono cell-muted">90-day history · no tokens logged</span>
+          </div>
+          <div class="table-container">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Time</th>
+                  <th>Email</th>
+                  <th>IP</th>
+                  <th>Country</th>
+                  <th>Browser / OS</th>
+                  <th>Device ID</th>
+                  <th style="text-align:right;">Status</th>
+                </tr>
+              </thead>
+              <tbody id="login-activity-tbody">
+                <tr><td colspan="7" class="cell-muted" style="text-align:center; padding:20px;">Loading login activity...</td></tr>
+              </tbody>
+            </table>
           </div>
         </div>
       </section>
@@ -2125,9 +2195,10 @@
   <script src="/static/app.js?v=1.9.0"></script>
   <script src="/static/js/jobs.js?v=1.8.1"></script>
   <script src="/static/js/storage.js?v=1.9.0"></script>
-  <script src="/static/js/storage_v2.js?v=1.1.0"></script>
+  <script src="/static/js/storage_v2.js?v=1.0.0"></script>
   <script src="/static/js/domains.js?v=1.8.1"></script>
   <script src="/static/js/maintenance.js?v=1.8.1"></script>
+  <script src="/static/js/warnings.js?v=1.0.0"></script>
   <script src="/static/js/live_call.js?v=1.8.1"></script>
   <script src="/static/js/hardware.js?v=1.0.0"></script>
   <script src="/static/js/managed.js?v=1.0.0"></script>

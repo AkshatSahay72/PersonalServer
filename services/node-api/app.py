@@ -623,6 +623,27 @@ class NodeAPIHandler(StorageMixin, HardwareMixin, GatewayMixin, BaseHTTPRequestH
             self.proxy_to_router("GET", self.path)
             return
 
+        if path == "/api/mobile/alerts":
+            from config.warnings_engine import verify_cf_access_jwt, record_login_activity, get_alerts_payload
+            jwt_hdr = (self.headers.get("Cf-Access-Jwt-Assertion") or "").strip()
+            is_cf_proxied = bool(self.headers.get("CF-Connecting-IP") or self.headers.get("Cf-Ray") or jwt_hdr)
+            if is_cf_proxied:
+                ok, claims, reason = verify_cf_access_jwt(jwt_hdr)
+                if not ok:
+                    self.send_json(401, {"error": f"Cloudflare Access JWT rejected: {reason}", "auth_required": True})
+                    return
+                email = str((claims or {}).get("email") or "unknown")
+                ip = (self.headers.get("CF-Connecting-IP") or self.client_address[0] or "").strip()
+                country = (self.headers.get("CF-IPCountry") or "").strip()
+                ua = (self.headers.get("User-Agent") or "").strip()
+                src = "app" if "PSAlerts" in ua else "dashboard"
+                record_login_activity(email=email, ip=ip, country=country, user_agent=ua, source=src)
+            elif not self.check_auth():
+                self.send_json(401, {"error": "Unauthorized: Owner authentication required"})
+                return
+            self.send_json(200, get_alerts_payload())
+            return
+
         if path == "/api/health-summary":
             def _rj(fp):
                 try:
@@ -1029,6 +1050,53 @@ document.getElementById('cmd-box').textContent = code
 
         if self.handle_storage_post(path, query):
             return
+
+        if path in ("/api/warnings/ack", "/api/logins/trust", "/api/alerts/test"):
+            from config.warnings_engine import verify_cf_access_jwt, acknowledge_warning, mark_device_trusted, upsert_warning, resolve_warning
+            jwt_hdr = (self.headers.get("Cf-Access-Jwt-Assertion") or "").strip()
+            is_cf_proxied = bool(self.headers.get("CF-Connecting-IP") or self.headers.get("Cf-Ray") or jwt_hdr)
+            if is_cf_proxied:
+                ok, _claims, reason = verify_cf_access_jwt(jwt_hdr)
+                if not ok:
+                    self.send_json(401, {"error": f"Cloudflare Access JWT rejected: {reason}", "auth_required": True})
+                    return
+            elif not self.check_auth():
+                self.send_json(401, {"error": "Unauthorized: Owner authentication required"})
+                return
+            body = self.read_json_body() or {}
+            if path == "/api/warnings/ack":
+                key = str(body.get("key") or "").strip()
+                if not key:
+                    self.send_json(400, {"error": "Missing 'key'"})
+                    return
+                rec = acknowledge_warning(key)
+                if not rec:
+                    self.send_json(404, {"error": "Warning not found"})
+                    return
+                self.send_json(200, {"status": "acknowledged", "warning": rec})
+                return
+            if path == "/api/logins/trust":
+                did = str(body.get("device_id") or "").strip()
+                if not did:
+                    self.send_json(400, {"error": "Missing 'device_id'"})
+                    return
+                self.send_json(200, mark_device_trusted(did))
+                return
+            if path == "/api/alerts/test":
+                if body.get("resolve"):
+                    rec = resolve_warning("test:verification")
+                    self.send_json(200, {"status": "resolved", "warning": rec})
+                else:
+                    rec = upsert_warning(
+                        key="test:verification",
+                        severity=str(body.get("severity") or "warning"),
+                        summary=str(body.get("summary") or "Test warning triggered from verification"),
+                        node="cluster",
+                        manual_step="Resolve via POST /api/alerts/test with {\"resolve\": true}",
+                        category="test",
+                    )
+                    self.send_json(200, {"status": "active", "warning": rec})
+                return
 
         if path.startswith("/api/domains/"):
             if not self.check_auth():
