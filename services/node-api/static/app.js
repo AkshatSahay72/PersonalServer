@@ -17,6 +17,24 @@ async function loadPlatformConfig() {
   return cachedPlatformConfig;
 }
 
+function getPublicAppUrl(routePath, app) {
+  const clean = String(routePath || (app && app.name) || "").replace(/^\/+|\/+$/g, "");
+  if (!clean || clean === "-") return "#";
+  const slug = clean.startsWith("app/") ? clean.slice(4) : (clean.startsWith("apps/") ? clean.slice(5) : clean);
+  let rootOrigin = "https://akshatsahay.in";
+  try {
+    const h = window.location.hostname || "";
+    if (h === "localhost" || h === "127.0.0.1" || /^\d+\.\d+\.\d+\.\d+$/.test(h)) {
+      rootOrigin = window.location.origin;
+    } else if (h.includes(".")) {
+      const parts = h.split(".");
+      const rootDomain = parts.length > 2 ? parts.slice(-2).join(".") : h;
+      rootOrigin = `${window.location.protocol}//${rootDomain}`;
+    }
+  } catch (_e) {}
+  return `${rootOrigin}/app/${slug}/`;
+}
+
 function getPlatformBaseUrl() {
   try {
     if (window.location && window.location.origin && window.location.origin !== "null") {
@@ -2330,9 +2348,10 @@ async function loadApps() {
         }
 
         const routePath = app.route?.path || (app.route ? app.route.path : "-");
-        const routeUrl = `${getPlatformBaseUrl()}${routePath.startsWith('/') ? routePath : '/' + routePath}/`;
+        const routeUrl = getPublicAppUrl(routePath, app);
+        const displaySlug = routePath && routePath !== "-" ? `/app/${String(routePath).replace(/^\/+|\/+$/g, "").replace(/^apps?\//, "")}/` : "";
         const routeDisplay = routePath && routePath !== "-"
-          ? `<a href="${routeUrl}" target="_blank" class="app-route-link" title="Open ${escapeHtml(routeUrl)}"><span>${escapeHtml(routePath)}/</span><svg width="10" height="10" viewBox="0 0 16 16" fill="currentColor"><path d="M3.75 2h3.5a.75.75 0 0 1 0 1.5h-3.5a.25.25 0 0 0-.25.25v8.5c0 .138.112.25.25.25h8.5a.25.25 0 0 0 .25-.25v-3.5a.75.75 0 0 1 1.5 0v3.5A1.75 1.75 0 0 1 12.25 14h-8.5A1.75 1.75 0 0 1 2 12.25v-8.5C2 2.784 2.784 2 3.75 2Zm6.5 0a.75.75 0 0 1 .75-.75h3.5a.75.75 0 0 1 .75.75v3.5a.75.75 0 0 1-1.5 0V3.56l-5.22 5.22a.75.75 0 0 1-1.06-1.06l5.22-5.22H11a.75.75 0 0 1-.75-.75Z"/></svg></a>`
+          ? `<a href="${routeUrl}" target="_blank" class="app-route-link" title="Open ${escapeHtml(routeUrl)}"><span>${escapeHtml(displaySlug)}</span><svg width="10" height="10" viewBox="0 0 16 16" fill="currentColor"><path d="M3.75 2h3.5a.75.75 0 0 1 0 1.5h-3.5a.25.25 0 0 0-.25.25v8.5c0 .138.112.25.25.25h8.5a.25.25 0 0 0 .25-.25v-3.5a.75.75 0 0 1 1.5 0v3.5A1.75 1.75 0 0 1 12.25 14h-8.5A1.75 1.75 0 0 1 2 12.25v-8.5C2 2.784 2.784 2 3.75 2Zm6.5 0a.75.75 0 0 1 .75-.75h3.5a.75.75 0 0 1 .75.75v3.5a.75.75 0 0 1-1.5 0V3.56l-5.22 5.22a.75.75 0 0 1-1.06-1.06l5.22-5.22H11a.75.75 0 0 1-.75-.75Z"/></svg></a>`
           : `<span class="cell-muted mono">—</span>`;
 
         const canDeploy = ["CREATED", "STOPPED", "FAILED"].includes(app.status);
@@ -2411,9 +2430,10 @@ async function loadApps() {
         }
 
         const routePath = app.route?.path || (app.route ? app.route.path : "-");
-        const routeUrl = `${getPlatformBaseUrl()}${routePath.startsWith('/') ? routePath : '/' + routePath}/`;
+        const routeUrl = getPublicAppUrl(routePath, app);
+        const displaySlug = routePath && routePath !== "-" ? `/app/${String(routePath).replace(/^\/+|\/+$/g, "").replace(/^apps?\//, "")}/` : "";
         const routeDisplay = routePath && routePath !== "-"
-          ? `<a href="${routeUrl}" target="_blank" class="app-route-link"><span>${escapeHtml(routePath)}/</span></a>`
+          ? `<a href="${routeUrl}" target="_blank" class="app-route-link"><span>${escapeHtml(displaySlug)}</span></a>`
           : `<span class="cell-muted mono">—</span>`;
 
         const canDeploy = ["CREATED", "STOPPED", "FAILED"].includes(app.status);
@@ -2928,7 +2948,7 @@ function renderAppOverview(app) {
     : `Manual Docker Image (${escapeHtml(app.image)})`;
 
   const routePath = app.route?.path || "-";
-  const publicUrl = app.public_url || (routePath !== "-" ? `${getPlatformBaseUrl()}${routePath}/` : "-");
+  const publicUrl = routePath !== "-" ? getPublicAppUrl(routePath, app) : (app.public_url || "-");
 
   container.innerHTML = `
     <div class="sys-kv-row"><span class="sys-kv-k">Application ID</span><span class="sys-kv-v">${escapeHtml(app.app_id)}</span></div>

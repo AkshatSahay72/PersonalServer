@@ -241,20 +241,22 @@ class ApplicationRouter:
                     reg_path = "/" + reg_path
                 sub_apps.append((reg_path.rstrip("/"), app))
 
-            # Support standard /apps/<name> and /apps/<id> namespace routes as well as direct /<name>
+            # Support /app/<name>, /apps/<name>, /app/<id>, /apps/<id> namespace routes as well as direct /<name>
             app_name = str(app.get("name") or "").strip().lower()
             if app_name:
-                apps_alias = f"/apps/{app_name}"
-                if apps_alias != reg_path.rstrip("/").lower():
-                    sub_apps.append((apps_alias, app))
+                for pfx in ("/app", "/apps"):
+                    apps_alias = f"{pfx}/{app_name}"
+                    if apps_alias != reg_path.rstrip("/").lower():
+                        sub_apps.append((apps_alias, app))
                 name_alias = f"/{app_name}"
                 if name_alias not in RESERVED_SYSTEM_ROUTES and name_alias != reg_path.rstrip("/").lower():
                     sub_apps.append((name_alias, app))
             app_id = str(app.get("app_id") or app.get("id") or "").strip().lower()
             if app_id and app_id != app_name:
-                app_id_alias = f"/apps/{app_id}"
-                if app_id_alias != reg_path.rstrip("/").lower():
-                    sub_apps.append((app_id_alias, app))
+                for pfx in ("/app", "/apps"):
+                    app_id_alias = f"{pfx}/{app_id}"
+                    if app_id_alias != reg_path.rstrip("/").lower():
+                        sub_apps.append((app_id_alias, app))
                 id_alias = f"/{app_id}"
                 if id_alias not in RESERVED_SYSTEM_ROUTES and id_alias != reg_path.rstrip("/").lower():
                     sub_apps.append((id_alias, app))
@@ -303,8 +305,8 @@ class ApplicationRouter:
 
                 return app, reg_path_clean, remainder, False, None
 
-        # 2. Application namespace boundary: requests under /apps/ must not fall through to root
-        if path_only_lower == "/apps" or path_only_lower.startswith("/apps/"):
+        # 2. Application namespace boundary: requests under /app/ or /apps/ must not fall through to root
+        if path_only_lower in ("/app", "/apps") or path_only_lower.startswith("/app/") or path_only_lower.startswith("/apps/"):
             return None, None, None, False, None
 
         # 3. Root application fallback (longest-prefix: serves '/' and all unreserved top-level paths)

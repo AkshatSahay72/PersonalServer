@@ -157,3 +157,12 @@ window.copyTextValue = function(val) {
     navigator.clipboard.writeText(val).catch(() => {});
   }
 };
+
+// Auto-populate when landing directly on #apps
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", () => {
+    if ((window.location.hash || "").startsWith("#apps")) loadManagedServices();
+  });
+} else if ((window.location.hash || "").startsWith("#apps")) {
+  loadManagedServices();
+}
