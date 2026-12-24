@@ -49,9 +49,22 @@ async function populateCallDevices() {
   const currentVal = select.value;
   try {
     const data = await apiFetch("/api/cluster");
-    const nodes = (data.nodes || []).filter(n => n && n.node_id && n.status !== "REMOVED");
+    const allNodes = (data.nodes || []).filter(n => n && n.node_id && n.status !== "REMOVED");
+    // Dynamically filter to nodes capable of Live Call / Camera streaming
+    const nodes = allNodes.filter(n => {
+      const caps = n.capabilities || {};
+      const vcaps = n.verified_capabilities || {};
+      const hasCamCap = Boolean(
+        caps.camera === true || caps.live_call === true ||
+        vcaps.camera?.is_available === true || vcaps.live_call?.is_available === true ||
+        vcaps.camera === true || vcaps.live_call === true
+      );
+      const plat = `${n.platform || ""} ${n.os || ""} ${n.hostname || ""} ${n.node_id || ""}`.toLowerCase();
+      const isAndroid = plat.includes("android") || plat.includes("termux") || plat.includes("v2334");
+      return hasCamCap || isAndroid;
+    });
     
-    select.innerHTML = '<option value="">Select Android Device...</option>';
+    select.innerHTML = '<option value="">Select Camera / Android Node...</option>';
     
     let defaultSelected = null;
     nodes.forEach(node => {
@@ -1123,6 +1136,15 @@ async function toggleNodeMic() {
   }
 }
 
+window.toggleTalkToPhone = async function() {
+  if (!activeLiveCallSession) return;
+  if (liveCallIsPushToTalkActive) {
+    stopPushToTalk();
+  } else {
+    await startPushToTalk();
+  }
+};
+
 async function startPushToTalk() {
   if (!activeLiveCallSession) return;
   if (liveCallIsPushToTalkActive) return;
@@ -1130,8 +1152,21 @@ async function startPushToTalk() {
 
   const talkBtn = document.getElementById("call-talk-btn");
   const talkLabel = document.getElementById("call-talk-label");
-  if (talkBtn) talkBtn.classList.add("talk-active");
-  if (talkLabel) talkLabel.textContent = "🎙️ Transmitting...";
+  if (talkBtn) {
+    talkBtn.classList.add("talk-active");
+    talkBtn.classList.add("btn-primary");
+    talkBtn.classList.remove("btn-secondary");
+  }
+  if (talkLabel) talkLabel.textContent = "🎙️ Talk: ON";
+
+  // Ensure remote phone speaker is unmuted at configured volume
+  try {
+    _liveCallUpdateWithRetry(activeLiveCallSession.nodeId, {
+      with_speaker: true,
+      mute_speaker: false,
+      speaker_volume: liveCallSpeakerVolume
+    });
+  } catch (_) {}
 
   try {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
@@ -1249,8 +1284,12 @@ function stopPushToTalk() {
 
   const talkBtn = document.getElementById("call-talk-btn");
   const talkLabel = document.getElementById("call-talk-label");
-  if (talkBtn) talkBtn.classList.remove("talk-active");
-  if (talkLabel) talkLabel.textContent = "🎙️ Push to Talk";
+  if (talkBtn) {
+    talkBtn.classList.remove("talk-active");
+    talkBtn.classList.remove("btn-primary");
+    talkBtn.classList.add("btn-secondary");
+  }
+  if (talkLabel) talkLabel.textContent = "🎙️ Talk: OFF";
 
   if (liveCallAudioProcessor) {
     try { liveCallAudioProcessor.disconnect(); } catch (e) {}
