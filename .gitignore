@@ -2,6 +2,13 @@
 config/node.json
 config/node.conf
 config/adb_nodes.json
+config/alerts.json
+runtime/backups/
+runtime/alerts_state.json
+runtime/last_repair.json
+runtime/last_backup.json
+runtime/adb_repair.json
+runtime/watchdog_state.env
 config/controller.json
 config/network.json
 config/services.json

@@ -39,6 +39,34 @@ class ConsensusMixin:
             except Exception:
                 pass
 
+    def _record_election_event(self, event: str, term: int, from_node: Optional[str], to_node: Optional[str], reason: str) -> None:
+        """Appends a bounded election history entry (max 50) to election_history.json."""
+        try:
+            from controller.stores.base import atomic_write_json_file
+            data_dir = self.election_state_file.parent if hasattr(self, "election_state_file") else (BASE_DIR / "controller" / "data")
+            hist_file = data_dir / "election_history.json"
+            events = []
+            if hist_file.exists():
+                try:
+                    raw = json.loads(hist_file.read_text(encoding="utf-8"))
+                    if isinstance(raw, dict) and isinstance(raw.get("events"), list):
+                        events = raw["events"]
+                except Exception:
+                    events = []
+            events.append({
+                "timestamp": get_current_iso_timestamp(),
+                "event": event,
+                "term": int(term or 0),
+                "from_node": from_node or "",
+                "to_node": to_node or "",
+                "node_id": getattr(self, "node_id", ""),
+                "reason": str(reason or ""),
+            })
+            events = events[-50:]
+            atomic_write_json_file(hist_file, {"version": 1, "events": events})
+        except Exception as e:
+            controller_logger.warning("Failed to record election event: %s", e)
+
     def _save_election_state(self, term: int, voted_for: Optional[str]):
         """Persists term and voted_for to ha_election_state.json atomically."""
         if not hasattr(self, "election_state_file"):
@@ -240,6 +268,7 @@ class ConsensusMixin:
             # Grant vote!
             self.voted_for = candidate_id
             self._save_election_state(self.current_term, self.voted_for)
+            self._record_election_event("vote_granted", self.current_term, self.node_id, candidate_id, reason or "RequestVote")
             controller_logger.info(
                 "HA_VOTE_GRANTED",
                 "Granted vote to candidate %s at %s for term %d (Reason: %s)",
@@ -281,6 +310,7 @@ class ConsensusMixin:
                 if vid != self.node_id and not is_local_url(v.get("url", ""), self.node_url)
             ]
 
+        self._record_election_event("election_start", new_term, getattr(self, "current_leader_id", ""), self.node_id, reason)
         controller_logger.info(
             "HA_ELECTION_START",
             "Node %s campaigning for LEADER (Term %d, Quorum needed: %d/%d). Reason: %s",

@@ -1877,11 +1877,6 @@ class StorageMixin:
             local_nid = cfg.get("NODE_ID", cfg.get("node_id", ""))
             local_name = cfg.get("NODE_NAME", cfg.get("name", local_nid))
             data = collect_app_storage(BASE_DIR, local_nid, local_name, force_refresh=True)
-            # Safety re-check: refuse cleanup if ANY record exists for this id (even failed/stopped)
-            existing_record = next((e for e in data.get("items", []) if e.get("id") == target_id and not e.get("is_leftover")), None)
-            if existing_record:
-                self.send_json(409, {"error": f"Refusing cleanup: record '{existing_record.get('name')}' still exists (status: {existing_record.get('status')})."})
-                return True
             match = next((e for e in data.get("items", []) if e.get("id") == target_id and e.get("is_leftover")), None)
             if not match:
                 self.send_json(404, {"error": "Flagged leftover item not found (refusing to delete active app data)"})
@@ -2055,6 +2050,17 @@ class StorageMixin:
             if not self.check_auth():
                 self.send_json(401, {"error": "Unauthorized"})
                 return True
+            # Disk usage guard: block new uploads at >= 90% full (local node)
+            target_node_chk = query.get("node", [""])[0]
+            if not target_node_chk or target_node_chk in ("auto", "local"):
+                try:
+                    _u = shutil.disk_usage(str(STORAGE_ROOT if STORAGE_ROOT.exists() else BASE_DIR))
+                    _pct = (_u.used / _u.total) * 100.0 if _u.total > 0 else 0.0
+                    if _pct >= 90.0:
+                        self.send_json(507, {"error": f"Storage nearly full ({_pct:.1f}% >= 90%). New uploads are temporarily blocked."})
+                        return True
+                except Exception:
+                    pass
 
             target_node = query.get("node", [""])[0]
             target_dir_rel = query.get("path", [""])[0]

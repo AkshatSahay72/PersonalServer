@@ -623,6 +623,37 @@ class NodeAPIHandler(StorageMixin, HardwareMixin, GatewayMixin, BaseHTTPRequestH
             self.proxy_to_router("GET", self.path)
             return
 
+        if path == "/api/health-summary":
+            def _rj(fp):
+                try:
+                    return json.loads(fp.read_text(encoding="utf-8")) if fp.exists() else None
+                except Exception:
+                    return None
+            git_sha = ""
+            try:
+                res = subprocess.run(["git", "-C", str(BASE_DIR), "rev-parse", "--short", "HEAD"], capture_output=True, text=True, timeout=2)
+                if res.returncode == 0:
+                    git_sha = (res.stdout or "").strip()
+            except Exception:
+                pass
+            disk_info = {}
+            try:
+                u = shutil.disk_usage(str(STORAGE_ROOT if STORAGE_ROOT.exists() else BASE_DIR))
+                pct = round((u.used / u.total) * 100.0, 1) if u.total > 0 else 0.0
+                disk_info = {"used_percent": pct, "free_bytes": u.free, "total_bytes": u.total, "warning": pct >= 80.0, "blocked": pct >= 90.0}
+            except Exception:
+                pass
+            eh = _rj(BASE_DIR / "controller" / "data" / "election_history.json") or {"events": []}
+            self.send_json(200, {
+                "git_sha": git_sha,
+                "disk": disk_info,
+                "last_repair": _rj(RUNTIME_DIR / "last_repair.json"),
+                "last_backup": _rj(RUNTIME_DIR / "last_backup.json"),
+                "adb_repair": _rj(RUNTIME_DIR / "adb_repair.json"),
+                "elections_recent": (eh.get("events") or [])[-10:],
+            })
+            return
+
         if path == "/manifest.json":
             manifest_file = STATIC_DIR / "manifest.json"
             if manifest_file.exists():

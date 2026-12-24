@@ -174,6 +174,14 @@ def cmd_harden(adb: str, args: argparse.Namespace) -> int:
     ep = f"{ip}:{port}"
     run_adb(adb, ["connect", ep])
 
+    # Append TailscaleAccessibilityService WITHOUT overwriting other enabled accessibility services
+    acc_target = "com.personalserver.bridge/.TailscaleAccessibilityService"
+    _rc, cur_acc, _err = run_adb(adb, ["-s", ep, "shell", "settings get secure enabled_accessibility_services"])
+    cur_list = [s.strip() for s in (cur_acc or "").split(":") if s.strip() and s.strip().lower() != "null"]
+    if acc_target not in cur_list:
+        cur_list.append(acc_target)
+    merged_acc = ":".join(cur_list)
+
     commands = [
         "dumpsys deviceidle whitelist +com.personalserver.bridge",
         "dumpsys deviceidle whitelist +com.termux",
@@ -188,7 +196,7 @@ def cmd_harden(adb: str, args: argparse.Namespace) -> int:
         "device_config set_sync_disabled_for_tests persistent",
         "device_config put activity_manager max_phantom_processes 2147483647",
         "settings put global settings_enable_monitor_phantom_procs false",
-        "settings put secure enabled_accessibility_services com.personalserver.bridge/.TailscaleAccessibilityService",
+        f"settings put secure enabled_accessibility_services {merged_acc}",
         "settings put secure accessibility_enabled 1",
     ]
     overall = 0
@@ -198,6 +206,117 @@ def cmd_harden(adb: str, args: argparse.Namespace) -> int:
         print(f"  {status}  <- {shell_cmd}")
         if rc != 0 and "com.termux.boot" not in shell_cmd:
             overall = 1
+    return overall
+
+
+def _parse_battery(raw: str) -> Dict[str, object]:
+    info: Dict[str, object] = {"level": None, "temp_c": None, "charging": False, "hot": False}
+    for line in (raw or "").splitlines():
+        line = line.strip()
+        if line.startswith("level:"):
+            try:
+                info["level"] = int(line.split(":", 1)[1].strip())
+            except ValueError:
+                pass
+        elif line.startswith("temperature:"):
+            try:
+                info["temp_c"] = round(int(line.split(":", 1)[1].strip()) / 10.0, 1)
+            except ValueError:
+                pass
+        elif line.startswith(("AC powered:", "USB powered:", "Wireless powered:")):
+            if line.split(":", 1)[1].strip().lower() == "true":
+                info["charging"] = True
+    if info["temp_c"] is not None and float(info["temp_c"]) >= 42.0:
+        info["hot"] = True
+    return info
+
+
+def cmd_repair(adb: str, args: argparse.Namespace) -> int:
+    """Second-layer wireless Tailscale ADB health check and safe non-destructive repair."""
+    nodes = load_nodes()
+    targets = [args.target] if args.target else list(nodes.keys())
+    if not targets:
+        print("No ADB nodes configured.", file=sys.stderr)
+        return 1
+
+    acc_target = "com.personalserver.bridge/.TailscaleAccessibilityService"
+    report: Dict[str, object] = {"timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "nodes": {}}
+    overall = 0
+
+    for key in targets:
+        ip, port = resolve_target(key, nodes, DEFAULT_ADB_PORT)
+        ep = f"{ip}:{port}"
+        entry: Dict[str, object] = {"endpoint": ep, "connected": False, "actions": [], "warnings": []}
+
+        # Security check: warn if target IP is not Tailscale CGNAT (100.64.0.0/10)
+        if not ip.startswith("100."):
+            entry["warnings"].append(f"ADB endpoint {ep} is not a Tailscale 100.x.y.z address")
+
+        connected = False
+        for attempt in range(3):
+            rc, out, err = run_adb(adb, ["connect", ep])
+            msg = (out or err).lower()
+            if "connected" in msg and "failed" not in msg and "cannot" not in msg:
+                connected = True
+                break
+            time.sleep(1.5 * (2 ** attempt))
+
+        _, devs_out, _ = run_adb(adb, ["devices"])
+        dev_state = "offline"
+        for ln in devs_out.splitlines():
+            if ln.startswith(ep + "\t"):
+                dev_state = ln.split("\t", 1)[1].strip()
+                break
+
+        if dev_state == "unauthorized":
+            entry["state"] = "unauthorized"
+            entry["manual_step"] = f"Accept Wireless Debugging prompt on phone or re-pair: python3 scripts/adb_remote.py pair {ip} <pair_port> <code> --connect-port <port> --pin"
+            overall = 1
+            report["nodes"][key] = entry
+            continue
+        if not connected or dev_state != "device":
+            entry["state"] = dev_state
+            entry["manual_step"] = f"Enable Wireless Debugging on phone and run: python3 scripts/adb_remote.py pair {ip} <pair_port> <code> --connect-port <port> --pin"
+            overall = 1
+            report["nodes"][key] = entry
+            continue
+
+        entry["connected"] = True
+        entry["state"] = "device"
+
+        # Battery / thermal telemetry
+        _, bat_out, _ = run_adb(adb, ["-s", ep, "shell", "dumpsys battery"])
+        bat = _parse_battery(bat_out)
+        entry["battery"] = bat
+        if bat.get("hot"):
+            entry["warnings"].append(f"Phone temperature high ({bat['temp_c']}C) - throttle heavy jobs")
+
+        # Accessibility check (append-only, never overwrite other services)
+        _, cur_acc, _ = run_adb(adb, ["-s", ep, "shell", "settings get secure enabled_accessibility_services"])
+        cur_list = [s.strip() for s in (cur_acc or "").split(":") if s.strip() and s.strip().lower() != "null"]
+        if acc_target not in cur_list:
+            cur_list.append(acc_target)
+            run_adb(adb, ["-s", ep, "shell", f"settings put secure enabled_accessibility_services {':'.join(cur_list)}"])
+            run_adb(adb, ["-s", ep, "shell", "settings put secure accessibility_enabled 1"])
+            entry["actions"].append("re-enabled TailscaleAccessibilityService (preserved existing services)")
+
+        # Verify battery exemption
+        _, wl_out, _ = run_adb(adb, ["-s", ep, "shell", "dumpsys deviceidle whitelist"])
+        for pkg in ("com.personalserver.bridge", "com.termux"):
+            if pkg not in (wl_out or ""):
+                run_adb(adb, ["-s", ep, "shell", f"dumpsys deviceidle whitelist +{pkg}"])
+                entry["actions"].append(f"restored battery exemption for {pkg}")
+
+        # Verify Bridge & Termux processes
+        _, ps_out, _ = run_adb(adb, ["-s", ep, "shell", "pidof com.personalserver.bridge com.termux || true"])
+        entry["processes_alive"] = bool((ps_out or "").strip())
+
+        report["nodes"][key] = entry
+
+    rep_file = REPO_ROOT / "runtime" / "adb_repair.json"
+    rep_file.parent.mkdir(parents=True, exist_ok=True)
+    rep_file.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    print(json.dumps(report, indent=2))
     return overall
 
 
@@ -231,6 +350,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_hard = sub.add_parser("harden", help="Apply background/Doze/phantom-process/accessibility exemptions")
     p_hard.add_argument("target")
 
+    p_rep = sub.add_parser("repair", help="Check and safely repair wireless ADB Android nodes")
+    p_rep.add_argument("target", nargs="?", default="")
+
     return p
 
 
@@ -250,6 +372,8 @@ def main() -> int:
         return cmd_pin(adb, args)
     if args.command == "harden":
         return cmd_harden(adb, args)
+    if args.command == "repair":
+        return cmd_repair(adb, args)
     return 1
 
 

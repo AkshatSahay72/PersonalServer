@@ -130,3 +130,35 @@ def atomic_save_json(target_file: Path, backup_file: Path, data: dict, lock: thr
     # State-version bump must occur strictly AFTER DB_LOCK is released to prevent AB-BA deadlock
     if bump_ha:
         bump_state_version()
+
+
+def validate_and_recover_json_stores(data_dir: Path) -> dict:
+    """
+    Validates all *.json files in data_dir. If a primary file is corrupt or
+    empty and a valid .bak copy exists, restores from .bak atomically.
+    Never wipes data when no valid backup exists.
+    """
+    report = {"checked": 0, "valid": 0, "restored": [], "corrupt_no_backup": []}
+    if not data_dir or not data_dir.exists():
+        return report
+    with DB_LOCK:
+        for jf in sorted(data_dir.glob("*.json")):
+            if jf.name.endswith(".tmp") or jf.name.startswith("."):
+                continue
+            report["checked"] += 1
+            if _is_valid_json_file(jf):
+                report["valid"] += 1
+                continue
+            bak = jf.with_name(jf.name + ".bak")
+            if _is_valid_json_file(bak):
+                try:
+                    tmp = jf.with_name(f"{jf.name}.restore.{os.getpid()}")
+                    shutil.copy2(bak, tmp)
+                    tmp.replace(jf)
+                    _fsync_dir(data_dir)
+                    report["restored"].append(jf.name)
+                except Exception:
+                    report["corrupt_no_backup"].append(jf.name)
+            else:
+                report["corrupt_no_backup"].append(jf.name)
+    return report
