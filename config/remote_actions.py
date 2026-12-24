@@ -40,7 +40,7 @@ ALLOWED_ACTIONS = {
 NODE_SSH_MAP = {
     "server-mint-hp14s": ("arnav@100.115.49.74", 22, "/mnt/DATA/PersonalServer"),
     "server-5387a86bf36116b1": ("u0_a244@100.85.108.5", 8022, "~/PersonalServer"),
-    "server-95bad5ff01424d4c8d184330d6d2e394": ("100.73.52.72", 8022, "~/PersonalServer"),
+    "server-95bad5ff01424d4c8d184330d6d2e394": ("u0_a266@100.73.52.72", 8022, "~/PersonalServer"),
 }
 
 _AUDIT_LOCK = threading.RLock()
