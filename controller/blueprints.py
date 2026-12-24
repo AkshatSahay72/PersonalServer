@@ -210,8 +210,11 @@ def parse_and_validate_blueprint(blueprint_input: Any, apps_db: Optional[Dict[st
         raise ValueError("Service name must be non-empty and contain only alphanumeric characters, dashes, and underscores.")
 
     runtime = str(svc.get("runtime", "docker")).strip().lower()
-    if runtime != "docker":
-        raise ValueError(f"Unsupported runtime '{runtime}'. Only 'docker' is supported.")
+    supported_runtimes = {"docker", "python", "node", "nodejs", "static", "web", "auto", "udocker"}
+    if runtime not in supported_runtimes:
+        raise ValueError(f"Unsupported runtime '{runtime}'. Supported: {', '.join(sorted(supported_runtimes))}.")
+    if runtime in ("python", "node", "nodejs", "static", "web", "auto"):
+        runtime = "docker"
 
     root_dir = str(svc.get("rootDir") or ".").strip().replace("\\", "/")
     if root_dir.startswith("/") or ".." in root_dir:
