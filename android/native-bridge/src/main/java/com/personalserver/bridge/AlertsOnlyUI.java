@@ -106,6 +106,7 @@ public class AlertsOnlyUI {
         WebSettings ws = wv.getSettings();
         ws.setJavaScriptEnabled(true);
         ws.setDomStorageEnabled(true);
+        ws.setCacheMode(WebSettings.LOAD_NO_CACHE);
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(wv, true);
         notifier.setUserAgent(ws.getUserAgentString());
@@ -211,7 +212,7 @@ public class AlertsOnlyUI {
         tabs.setOrientation(LinearLayout.HORIZONTAL);
         Button tabW = makeBtn("Warnings", false);
         Button tabL = makeBtn("Login Activity", false);
-        Button tabAuth = makeBtn("Re-sign in", false);
+        Button tabAuth = makeBtn("Sign in", false);
         Button tabFix = makeBtn("Fixes", false);
         tabW.setOnClickListener(v -> { showingLogins = false; renderCached(); });
         tabL.setOnClickListener(v -> { showingLogins = true; renderCached(); });
@@ -262,7 +263,14 @@ public class AlertsOnlyUI {
         } catch (Exception ignored) {}
         statusText.setText(appVer + "Alerts only · Last check: " + (lastCheck.isEmpty() ? "never" : lastCheck) + (lastErr.isEmpty() ? "" : " · " + lastErr));
 
-        if (!lastErr.isEmpty()) addCard("Error", lastErr, RED);
+        if (!lastErr.isEmpty()) {
+            addCard("Error", lastErr, RED);
+            Button signInBtn = makeBtn("Sign in via Cloudflare Access", true);
+            signInBtn.setOnClickListener(v -> showSignInWebView());
+            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            slp.bottomMargin = dp(10);
+            content.addView(signInBtn, slp);
+        }
 
         String raw = notifier.getLastPayload();
         if (raw == null || raw.isEmpty()) {
