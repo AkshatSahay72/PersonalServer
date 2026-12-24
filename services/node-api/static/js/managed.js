@@ -97,6 +97,7 @@ window.loadQuickDeployments = async function() {
         <td><span class="badge ${d.status === "running" ? "badge-success" : "badge-secondary"} mono">${escapeHtml(d.status || "-")}</span></td>
         <td class="mono"><a href="${escapeHtml(d.url || "#")}" target="_blank">${escapeHtml(`${d.host}:${d.host_port} → ${d.container_port}`)}</a></td>
         <td style="text-align:right;white-space:nowrap;">
+          ${d.runtime === "docker" ? `<button type="button" class="btn btn-sm btn-secondary" onclick="syncImageToNodes('${escapeHtml(d.image || "")}')">Sync to Nodes</button>` : ""}
           <button type="button" class="btn btn-sm btn-secondary" onclick="quickDeployAction('${escapeHtml(d.id)}','${d.status === "running" ? "stop" : "start"}')">${d.status === "running" ? "Stop" : "Start"}</button>
           <button type="button" class="btn btn-sm btn-danger" onclick="quickDeployAction('${escapeHtml(d.id)}','delete')">Delete</button>
         </td>
@@ -149,6 +150,27 @@ window.quickDeployAction = async function(id, action) {
     body: JSON.stringify({ id, action }),
   });
   await loadQuickDeployments();
+};
+
+window.syncImageToNodes = async function(image) {
+  const msgEl = document.getElementById("qd-action-msg");
+  if (!image) return;
+  if (msgEl) msgEl.textContent = `Exporting & replicating '${image}' to peer nodes...`;
+  try {
+    const res = await apiFetch("/api/deploy/quick/sync", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ image }),
+    });
+    if (!res.success) {
+      if (msgEl) msgEl.textContent = `Sync failed: ${res.error || "error"}`;
+      return;
+    }
+    const okCount = (res.results || []).filter(r => r.ok).length;
+    if (msgEl) msgEl.textContent = `Synced ${res.size_mb} MB to ${okCount}/${(res.results || []).length} peer nodes. ${res.arch_warning || ""}`;
+  } catch (err) {
+    if (msgEl) msgEl.textContent = `Sync error: ${err.message}`;
+  }
 };
 
 window.copyTextValue = function(val) {

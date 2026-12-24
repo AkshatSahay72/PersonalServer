@@ -911,6 +911,28 @@ class HardwareMixin:
                 self.send_json(500, {"success": False, "error": str(exc)})
             return True
 
+        # 0a3l. Replicate built Docker image to peer nodes (tarball + udocker load): POST /api/deploy/quick/sync
+        if path in ("/deploy/quick/sync", "/api/deploy/quick/sync"):
+            if not self.check_auth():
+                self.send_json(401, {"error": "Unauthorized"})
+                return True
+            body = self.read_json_body() or {}
+            image_ref = str(body.get("image") or "").strip()
+            peers = body.get("peers") or [
+                {"ip": "100.85.108.5", "ssh_port": 8022, "user": "u0_a244"},
+                {"ip": "100.73.52.72", "ssh_port": 8022, "user": ""},
+            ]
+            if not image_ref:
+                self.send_json(400, {"success": False, "error": "Missing required field 'image'"})
+                return True
+            try:
+                from config.image_sync import sync_image_to_peers
+                res = sync_image_to_peers(image_ref, peers)
+                self.send_json(200 if res.get("success") else 400, res)
+            except Exception as exc:
+                self.send_json(500, {"success": False, "error": str(exc)})
+            return True
+
         # 0a3k. Quick Container Deploy Action (stop/start/delete/logs): POST /api/deploy/quick/action
         if path in ("/deploy/quick/action", "/api/deploy/quick/action"):
             if not self.check_auth():
