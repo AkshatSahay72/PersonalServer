@@ -678,10 +678,12 @@ class HardwareMixin:
                 )
                 ok = bool(resp.get("success"))
                 data = resp.get("data") if isinstance(resp.get("data"), dict) else {}
+                sess_obj = data.get("session") if isinstance(data.get("session"), dict) else {}
+                session_id = data.get("session_id") or sess_obj.get("session_id")
                 self.send_json(200 if ok else 400, {
                     "success": ok,
                     "sensor_type": sensor_type,
-                    "session_id": data.get("session_id"),
+                    "session_id": session_id,
                     "data": data,
                     "error": None if ok else (resp.get("error") or resp.get("error_message")),
                     "error_code": None if ok else resp.get("error_code"),
