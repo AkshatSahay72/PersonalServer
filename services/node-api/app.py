@@ -475,7 +475,7 @@ RESERVED_STORAGE_ROUTES = {
     "nodes", "list", "download", "usage", "share", "shares",
     "s", "mkdir", "upload", "rename", "preview", "preview-doc",
     "recent", "large", "pins", "shortcuts", "trash", "replicas",
-    "apps", "bulk", "replication"
+    "apps", "bulk", "replication", "cluster"
 }
 
 

@@ -1079,6 +1079,155 @@ class StorageMixin:
             self.send_json(200, {"path": str(safe_dir), "read_only": True, "items": items, "count": len(items)})
             return True
 
+        # 4k. Storage Subsystem: GET /storage/cluster/list (merged user uploads across all online nodes, no waste/app data)
+        if path == "/storage/cluster/list":
+            if not self.check_auth():
+                self.send_json(401, {"error": "Unauthorized"})
+                return True
+            req_path = query.get("path", [""])[0]
+            if req_path:
+                try:
+                    sanitize_relative_path(req_path)
+                except ValueError as e:
+                    self.send_json(403, {"error": str(e)})
+                    return True
+
+            RESERVED_CLUSTER_NAMES = {"system", "applications", "apps", "artifacts", "images", ".system", ".ps_trash"}
+            cfg = self._app().load_config()
+            local_nid = cfg.get("NODE_ID", cfg.get("node_id", ""))
+            local_name = cfg.get("NODE_NAME", cfg.get("name", local_nid))
+
+            merged_dirs = {}
+            merged_files = []
+            queried_nodes = []
+
+            def _is_user_item(name: str, is_root: bool) -> bool:
+                if not name or name.startswith("."):
+                    return False
+                if is_root and name.lower() in RESERVED_CLUSTER_NAMES:
+                    return False
+                return True
+
+            # 1. Local node user uploads
+            try:
+                target_dir = resolve_safe_storage_path(req_path)
+                if target_dir.exists() and target_dir.is_dir():
+                    is_root = (target_dir == STORAGE_ROOT)
+                    with os.scandir(target_dir) as entries:
+                        for entry in entries:
+                            if not _is_user_item(entry.name, is_root):
+                                continue
+                            try:
+                                st = entry.stat(follow_symlinks=False)
+                                is_d = entry.is_dir(follow_symlinks=False)
+                                if is_d:
+                                    drec = merged_dirs.setdefault(entry.name, {
+                                        "name": entry.name,
+                                        "is_dir": True,
+                                        "size_bytes": 0,
+                                        "modified": st.st_mtime,
+                                        "extension": None,
+                                        "node_id": local_nid,
+                                        "node_name": local_name,
+                                        "nodes": [],
+                                    })
+                                    drec["modified"] = max(drec["modified"], st.st_mtime)
+                                    if local_name not in drec["nodes"]:
+                                        drec["nodes"].append(local_name)
+                                else:
+                                    merged_files.append({
+                                        "name": entry.name,
+                                        "is_dir": False,
+                                        "size_bytes": st.st_size,
+                                        "modified": st.st_mtime,
+                                        "extension": Path(entry.name).suffix.lstrip("."),
+                                        "node_id": local_nid,
+                                        "node_name": local_name,
+                                    })
+                            except OSError:
+                                continue
+                queried_nodes.append({"node_id": local_nid, "name": local_name, "ok": True})
+            except Exception as e:
+                queried_nodes.append({"node_id": local_nid, "name": local_name, "ok": False, "error": str(e)})
+
+            # 2. Online storage-supported peer nodes
+            enrollment_token = ""
+            ef = self._app().SECRETS_DIR / "enrollment.token"
+            if ef.exists():
+                try:
+                    enrollment_token = ef.read_text(encoding="utf-8").strip()
+                except Exception:
+                    pass
+            try:
+                nodes_info = get_cluster_storage_nodes().get("nodes", [])
+            except Exception:
+                nodes_info = []
+            for n in nodes_info:
+                if n.get("is_local") or (n.get("status") or "").upper() != "ONLINE" or n.get("storage_supported") is False:
+                    continue
+                pnid = n.get("node_id") or ""
+                pname = n.get("name") or pnid
+                is_loc, remote_ep = self._app().resolve_target_node_endpoint(pnid)
+                if is_loc or not remote_ep or remote_ep in ("INVALID", "OFFLINE", "UNSUPPORTED"):
+                    continue
+                try:
+                    url = f"{remote_ep.rstrip('/')}/storage/list?path={urllib.parse.quote(req_path)}"
+                    hdrs = {"User-Agent": "PersonalServer-ClusterStorage/1.0"}
+                    if enrollment_token:
+                        hdrs["Authorization"] = f"Bearer {enrollment_token}"
+                    req = urllib.request.Request(url, headers=hdrs)
+                    with urllib.request.urlopen(req, timeout=3.0) as resp:
+                        if resp.status == 200:
+                            pdata = json.loads(resp.read().decode("utf-8"))
+                            is_root = not req_path.strip("/")
+                            for it in (pdata.get("items") or []):
+                                iname = it.get("name", "")
+                                if not _is_user_item(iname, is_root):
+                                    continue
+                                if it.get("is_dir"):
+                                    drec = merged_dirs.setdefault(iname, {
+                                        "name": iname,
+                                        "is_dir": True,
+                                        "size_bytes": 0,
+                                        "modified": it.get("modified", 0),
+                                        "extension": None,
+                                        "node_id": pnid,
+                                        "node_name": pname,
+                                        "nodes": [],
+                                    })
+                                    drec["modified"] = max(float(drec.get("modified") or 0), float(it.get("modified") or 0))
+                                    if pname not in drec["nodes"]:
+                                        drec["nodes"].append(pname)
+                                else:
+                                    merged_files.append({
+                                        "name": iname,
+                                        "is_dir": False,
+                                        "size_bytes": it.get("size_bytes", 0),
+                                        "modified": it.get("modified", 0),
+                                        "extension": it.get("extension") or Path(iname).suffix.lstrip("."),
+                                        "node_id": pnid,
+                                        "node_name": pname,
+                                    })
+                            queried_nodes.append({"node_id": pnid, "name": pname, "ok": True})
+                except urllib.error.HTTPError as he:
+                    if he.code == 404:
+                        queried_nodes.append({"node_id": pnid, "name": pname, "ok": True})
+                    else:
+                        queried_nodes.append({"node_id": pnid, "name": pname, "ok": False, "error": f"HTTP {he.code}"})
+                except Exception as e:
+                    queried_nodes.append({"node_id": pnid, "name": pname, "ok": False, "error": str(e)})
+
+            items = list(merged_dirs.values()) + merged_files
+            items.sort(key=lambda x: (not x["is_dir"], x["name"].lower()))
+            self.send_json(200, {
+                "path": req_path,
+                "mode": "cluster",
+                "items": items,
+                "count": len(items),
+                "nodes": queried_nodes,
+            })
+            return True
+
         # 5. Storage Subsystem: GET /storage/list or GET /storage
         if path in ("/storage", "/storage/", "/storage/list"):
             if not self.check_auth():

@@ -166,11 +166,17 @@ async function loadStorage(path = "", node = selectedStorageNode, pushHistory = 
   updateNavButtonsAndShortcuts();
   renderBreadcrumbs(path);
 
+  const isAutoCluster = (!node || node === "auto");
   let nodeObj = cachedStorageNodes.find(n => n.name === node || n.node_id === node);
   if (!nodeObj && cachedStorageNodes.length > 0) {
     nodeObj = cachedStorageNodes.find(n => n.is_local) || cachedStorageNodes[0];
-    selectedStorageNode = nodeObj ? (nodeObj.name || nodeObj.node_id) : "vivo-y31";
-    node = selectedStorageNode;
+    if (!isAutoCluster) {
+      selectedStorageNode = nodeObj ? (nodeObj.name || nodeObj.node_id) : "vivo-y31";
+      node = selectedStorageNode;
+    } else {
+      selectedStorageNode = null;
+      node = null;
+    }
   }
   const isLocal = !nodeObj || nodeObj.is_local;
   const isOnline = (nodeObj?.status || "").toUpperCase() === "ONLINE";
@@ -240,9 +246,12 @@ async function loadStorage(path = "", node = selectedStorageNode, pushHistory = 
   }
 
   try {
-    const listUrl = isLocal
-      ? `/storage/list?path=${encodeURIComponent(path)}`
-      : `/storage/list?node=${encodeURIComponent(node)}&path=${encodeURIComponent(path)}`;
+    const isAutoCluster = (!selectedStorageNode || selectedStorageNode === "auto");
+    const listUrl = isAutoCluster
+      ? `/storage/cluster/list?path=${encodeURIComponent(path)}`
+      : (isLocal
+          ? `/storage/list?path=${encodeURIComponent(path)}`
+          : `/storage/list?node=${encodeURIComponent(node)}&path=${encodeURIComponent(path)}`);
 
     const data = await apiFetch(listUrl);
     cachedStorageItems = data.items || [];
@@ -343,9 +352,13 @@ function renderStorageTable() {
     const modStr = item.modified ? formatDateIST(item.modified) : "-";
     const sizeStr = isDir ? "—" : formatBytes(item.size_bytes);
 
-    const downloadUrl = isLocal
-      ? `/storage/download?path=${encodeURIComponent(itemRelPath)}`
-      : `/storage/download?node=${encodeURIComponent(node)}&path=${encodeURIComponent(itemRelPath)}`;
+    const itemNodeId = item.node_id || node || "";
+    const itemNodeTag = (!selectedStorageNode || selectedStorageNode === "auto") && (item.nodes?.length || item.node_name)
+      ? `<span class="cell-muted mono" style="font-size:10px; margin-left:6px; border:1px solid var(--border-color); border-radius:4px; padding:0 5px;">${escapeHtml(item.nodes ? item.nodes.join(", ") : item.node_name)}</span>`
+      : "";
+    const downloadUrl = itemNodeId
+      ? `/storage/download?node=${encodeURIComponent(itemNodeId)}&path=${encodeURIComponent(itemRelPath)}`
+      : `/storage/download?path=${encodeURIComponent(itemRelPath)}`;
 
     const escapedPath = itemRelPath.replace(/'/g, "\\'");
     const escapedName = item.name.replace(/'/g, "\\'");
@@ -359,8 +372,8 @@ function renderStorageTable() {
           <div class="file-name-cell">
             <span class="file-icon">${icon}</span>
             ${isDir
-        ? `<a href="javascript:void(0)" class="mono" style="font-weight: 500;" onclick="event.stopPropagation(); loadStorage(decodeURIComponent('${safeJsPath}'), '${node}', true)">${escapeHtml(item.name)}</a>`
-        : `<span class="mono">${escapeHtml(item.name)}</span>`
+        ? `<a href="javascript:void(0)" class="mono" style="font-weight: 500;" onclick="event.stopPropagation(); loadStorage(decodeURIComponent('${safeJsPath}'), '${node}', true)">${escapeHtml(item.name)}</a>${itemNodeTag}`
+        : `<span class="mono">${escapeHtml(item.name)}</span>${itemNodeTag}`
       }
           </div>
         </td>
