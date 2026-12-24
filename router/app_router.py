@@ -815,9 +815,13 @@ class RouterHTTPHandler(BaseHTTPRequestHandler):
         upstream_path = rem_path if route_rec.get("strip_prefix", True) else path
         if not upstream_path.startswith("/"):
             upstream_path = "/" + upstream_path
-        target_url = f"http://{target_ip}:{target_port}{upstream_path}"
-        if query_str:
-            target_url += f"?{query_str}"
+        qs_suffix = f"?{query_str}" if query_str else ""
+
+        upstreams = [(f"http://{target_ip}:{target_port}{upstream_path}{qs_suffix}", "primary")]
+        fb_node = str(route_rec.get("fallback_node") or "").strip()
+        fb_port = int(route_rec.get("fallback_port") or 0)
+        if fb_node and fb_port > 0:
+            upstreams.append((f"http://{fb_node}:{fb_port}{upstream_path}{qs_suffix}", "fallback"))
 
         headers = {k: v for k, v in self.headers.items() if k.lower() not in SENSITIVE_HEADERS_TO_STRIP}
         headers["X-Forwarded-Host"] = self.headers.get("Host", "localhost")
@@ -826,29 +830,38 @@ class RouterHTTPHandler(BaseHTTPRequestHandler):
 
         content_len = int(self.headers.get("Content-Length", 0))
         body_bytes = self.rfile.read(content_len) if content_len > 0 else None
-        try:
-            req = urllib.request.Request(target_url, data=body_bytes, headers=headers, method=method)
-            with PROXY_OPENER.open(req, timeout=DEFAULT_PROXY_TIMEOUT) as response:
-                self.send_response(response.status)
-                for hdr_key, hdr_val in response.headers.items():
+        last_err = None
+        for idx, (u_url, u_role) in enumerate(upstreams):
+            t_out = 3.0 if (idx == 0 and len(upstreams) > 1) else DEFAULT_PROXY_TIMEOUT
+            try:
+                req = urllib.request.Request(u_url, data=body_bytes, headers=headers, method=method)
+                with PROXY_OPENER.open(req, timeout=t_out) as response:
+                    self.send_response(response.status)
+                    for hdr_key, hdr_val in response.headers.items():
+                        if hdr_key.lower() in ("transfer-encoding", "connection"):
+                            continue
+                        self.send_header(hdr_key, hdr_val)
+                    self.send_header("X-PersonalServer-Upstream", u_role)
+                    self.end_headers()
+                    if method != "HEAD":
+                        shutil.copyfileobj(response, self.wfile, length=64 * 1024)
+                    return True
+            except urllib.error.HTTPError as e:
+                err_body = e.read()
+                self.send_response(e.code)
+                for hdr_key, hdr_val in e.headers.items():
                     if hdr_key.lower() in ("transfer-encoding", "connection"):
                         continue
                     self.send_header(hdr_key, hdr_val)
+                self.send_header("X-PersonalServer-Upstream", u_role)
                 self.end_headers()
                 if method != "HEAD":
-                    shutil.copyfileobj(response, self.wfile, length=64 * 1024)
-        except urllib.error.HTTPError as e:
-            err_body = e.read()
-            self.send_response(e.code)
-            for hdr_key, hdr_val in e.headers.items():
-                if hdr_key.lower() in ("transfer-encoding", "connection"):
-                    continue
-                self.send_header(hdr_key, hdr_val)
-            self.end_headers()
-            if method != "HEAD":
-                self.wfile.write(err_body)
-        except Exception as e:
-            self.send_json_response(502, {"error": f"Upstream unreachable: {e}", "status": 502})
+                    self.wfile.write(err_body)
+                return True
+            except Exception as e:
+                last_err = e
+                continue
+        self.send_json_response(502, {"error": f"Upstream unreachable: {last_err}", "status": 502})
         return True
 
     def handle_proxy_request(self, method: str):

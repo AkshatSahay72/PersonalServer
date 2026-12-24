@@ -1473,17 +1473,29 @@ except Exception as e:
                             pass
 
                 if not SafeProcessLifecycleManager.check_port_available(port):
-                    return {
-                        "job_id": job_id,
-                        "status": JOB_STATE_FAILED,
-                        "exit_code": 1,
-                        "stdout": "",
-                        "stderr": f"Port conflict: Port {port} is already in use by another process.",
-                        "duration_ms": int((time.time() - start_time) * 1000),
-                        "started_at": started_iso,
-                        "finished_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                        "diagnostics": {"failure_reason": f"Port conflict on {port}"}
-                    }
+                    # A1 Failsafe: auto-pick next free port instead of failing or killing unrelated processes.
+                    orig_port = port
+                    reassigned = None
+                    for cand in range(orig_port + 1, min(65535, orig_port + 101)):
+                        if SafeProcessLifecycleManager.check_port_available(cand):
+                            reassigned = cand
+                            break
+                    if reassigned is not None:
+                        port = reassigned
+                        params["host_port"] = reassigned
+                        params["port"] = reassigned
+                    else:
+                        return {
+                            "job_id": job_id,
+                            "status": JOB_STATE_FAILED,
+                            "exit_code": 1,
+                            "stdout": "",
+                            "stderr": f"Port conflict: Port {orig_port} is already in use and no free port was found in {orig_port + 1}-{orig_port + 100}.",
+                            "duration_ms": int((time.time() - start_time) * 1000),
+                            "started_at": started_iso,
+                            "finished_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                            "diagnostics": {"failure_reason": f"Port conflict on {orig_port}"}
+                        }
 
             # 3. Prepare release directory
             app_storage = BASE_DIR / "storage" / "applications" / app_id
