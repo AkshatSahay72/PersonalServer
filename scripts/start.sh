@@ -31,6 +31,7 @@ rotate_log_if_needed "$LOGS_DIR/node-api.log"
 rotate_log_if_needed "$LOGS_DIR/node-worker.log"
 rotate_log_if_needed "$LOGS_DIR/cloudflared.log"
 rotate_log_if_needed "$LOGS_DIR/app_router.log"
+rotate_log_if_needed "$LOGS_DIR/controller.log"
 
 # Auto-snapshot persistent data & secrets outside the git repository
 BACKUP_DIR="${HOME:-/tmp}/PersonalServerBackups/latest"
@@ -45,6 +46,9 @@ NODE_API_PID_FILE="$RUNTIME_DIR/node-api.pid"
 NODE_WORKER_PID_FILE="$RUNTIME_DIR/node-worker.pid"
 CLOUDFLARED_PID_FILE="$RUNTIME_DIR/cloudflared.pid"
 APP_ROUTER_PID_FILE="$RUNTIME_DIR/app-router.pid"
+CONTROLLER_PID_FILE="$RUNTIME_DIR/controller.pid"
+CONTROLLER_LOG="$LOGS_DIR/controller.log"
+CONTROLLER_SCRIPT="$BASE_DIR/controller/controller.py"
 NODE_API_LOG="$LOGS_DIR/node-api.log"
 NODE_WORKER_LOG="$LOGS_DIR/node-worker.log"
 CLOUDFLARED_LOG="$LOGS_DIR/cloudflared.log"
@@ -255,6 +259,47 @@ if [ -f "$APP_ROUTER_SCRIPT" ]; then
                 rm -f "$APP_ROUTER_PID_FILE"
             fi
         fi
+    fi
+fi
+
+# ------------------------------------------------------------------------------
+# 5. Start HA Controller (:8000) — Self-contained cluster survivability
+# ------------------------------------------------------------------------------
+if [ -f "$CONTROLLER_SCRIPT" ]; then
+    echo -n "Starting HA Controller... "
+    if [ -f "$CONTROLLER_PID_FILE" ] && is_pid_running "$(cat "$CONTROLLER_PID_FILE" 2>/dev/null)" "controller/controller.py"; then
+        echo "already running (PID: $(cat "$CONTROLLER_PID_FILE"))"
+    else
+        existing_ctrl_pid=$(pgrep -f "[c]ontroller/controller.py" | head -n 1)
+        if [ -n "$existing_ctrl_pid" ]; then
+            echo "$existing_ctrl_pid" > "$CONTROLLER_PID_FILE"
+            echo "already running (PID: $existing_ctrl_pid, PID file recovered)"
+        else
+            PYTHON_BIN="python3"
+            command -v python3 >/dev/null 2>&1 || PYTHON_BIN="python"
+            nohup "$PYTHON_BIN" "$CONTROLLER_SCRIPT" start --host 0.0.0.0 --port 8000 --role auto </dev/null >> "$CONTROLLER_LOG" 2>&1 &
+            new_ctrl_pid=$!
+            echo "$new_ctrl_pid" > "$CONTROLLER_PID_FILE"
+            sleep 1
+            if is_pid_running "$new_ctrl_pid" "controller/controller.py"; then
+                echo "started (PID: $new_ctrl_pid)"
+            else
+                echo "FAILED to start. Check $CONTROLLER_LOG"
+                rm -f "$CONTROLLER_PID_FILE"
+            fi
+        fi
+    fi
+fi
+
+# ------------------------------------------------------------------------------
+# 6. Ensure Termux SSHD (:8022) on Android nodes
+# ------------------------------------------------------------------------------
+if [ -d "/data/data/com.termux" ] && command -v sshd >/dev/null 2>&1; then
+    echo -n "Starting Termux SSHD... "
+    if pgrep -x sshd >/dev/null 2>&1; then
+        echo "already running"
+    else
+        sshd && echo "started" || echo "WARN (failed to start sshd)"
     fi
 fi
 

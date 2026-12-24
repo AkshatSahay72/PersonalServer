@@ -41,7 +41,7 @@ public class RecoveryCoordinator {
     public static final String KEY_LAST_DAILY_SYNC_MS = "last_daily_sync_ms";
 
     public static final int DEFAULT_MAX_RETRY = 3;
-    public static final int DEFAULT_COOLDOWN_SEC = 60;
+    public static final int DEFAULT_COOLDOWN_SEC = 15;
     public static final int SUPERVISOR_LOOP_SEC = 30;
     public static final int MAX_UNKNOWN_ATTEMPTS = 2;
     public static final long DAILY_SYNC_INTERVAL_MS = 24 * 60 * 60 * 1000L; // 24 hours
