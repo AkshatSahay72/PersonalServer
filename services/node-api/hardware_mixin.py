@@ -279,6 +279,20 @@ class HardwareMixin:
                 self.send_json(500, {"error": f"Failed to retrieve recording: {e}"})
                 return True
 
+        # 3b2e. Phase 2 Device Controls Discovery: GET /hardware/controls
+        if path in ("/hardware/controls", "/api/hardware/controls"):
+            if not self.check_auth():
+                self.send_json(401, {"error": "Unauthorized"})
+                return True
+            resp = _bridge_sensor_rpc("device_control", "CTRL_DISCOVER", {}, timeout=4.0)
+            ok = bool(resp.get("success"))
+            self.send_json(200 if ok else 503, {
+                "success": ok,
+                "controls": resp.get("data") if ok else {},
+                "error": None if ok else (resp.get("error") or resp.get("error_message")),
+            })
+            return True
+
         # 3b2c. Hardware Sensors Discovery & Telemetry (Phase 1): GET /hardware/sensors
         if path in ("/hardware/sensors", "/api/hardware/sensors"):
             if not self.check_auth():
@@ -665,6 +679,48 @@ class HardwareMixin:
             except Exception as e:
                 self.send_json(500, {"error": f"Failed updating live call session: {e}"})
                 return True
+
+        # 0a3f. Phase 2 Device Controls Action: POST /hardware/controls
+        if path in ("/hardware/controls", "/api/hardware/controls"):
+            if not self.check_auth():
+                self.send_json(401, {"error": "Unauthorized"})
+                return True
+            body = self.read_json_body() or {}
+            action = str(body.get("action") or body.get("operation") or "").strip().upper()
+            op_map = {
+                "DISCOVER": "CTRL_DISCOVER",
+                "VIBRATE": "CTRL_VIBRATE",
+                "TORCH": "CTRL_TORCH",
+                "VOLUME_GET": "CTRL_VOLUME_GET",
+                "VOLUME_SET": "CTRL_VOLUME_SET",
+                "BEEP": "CTRL_TONE_BEEP",
+                "TONE_BEEP": "CTRL_TONE_BEEP",
+                "TTS": "CTRL_TTS_SPEAK",
+                "TTS_SPEAK": "CTRL_TTS_SPEAK",
+                "WIFI": "CTRL_WIFI_INFO",
+                "WIFI_INFO": "CTRL_WIFI_INFO",
+                "GPS": "CTRL_GPS_FIX",
+                "GPS_FIX": "CTRL_GPS_FIX",
+                "POWER": "CTRL_POWER_INFO",
+                "POWER_INFO": "CTRL_POWER_INFO",
+                "ENABLE_ADB_WIFI": "CTRL_ENABLE_ADB_WIFI",
+            }
+            op = op_map.get(action, action if action.startswith("CTRL_") else "")
+            if not op:
+                self.send_json(400, {"error": f"Unknown control action '{action}'", "allowed": sorted(op_map.keys())})
+                return True
+            params = body.get("params") if isinstance(body.get("params"), dict) else {
+                k: v for k, v in body.items() if k not in ("action", "operation", "params")
+            }
+            resp = _bridge_sensor_rpc("device_control", op, params, timeout=6.0)
+            ok = bool(resp.get("success"))
+            self.send_json(200 if ok else 400, {
+                "success": ok,
+                "operation": op,
+                "data": resp.get("data") or {},
+                "error": None if ok else (resp.get("error") or resp.get("error_message")),
+            })
+            return True
 
         # 0a3d. Hardware Sensor Start (Phase 1): POST /hardware/sensors/start
         if path in ("/hardware/sensors/start", "/api/hardware/sensors/start"):

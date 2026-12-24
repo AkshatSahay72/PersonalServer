@@ -120,10 +120,143 @@ window.refreshHardwarePanel = async function() {
     if (noteEl) {
       noteEl.textContent = "Zero-idle-drain policy: sensor sessions automatically stop after 120s or when you leave the Hardware tab. Phase 2 APK additions (GPS, Vibration, Torch, TTS, Wi-Fi/Cell RSSI) are tracked in docs/operations/remote-adb-and-hardware.md.";
     }
+    await loadHardwareControls();
   } catch (err) {
     if (sensorsEl) {
       sensorsEl.innerHTML = `<div class="mono" style="color:#f87171;">Failed loading hardware capabilities: ${escapeHtml(err.message)}</div>`;
     }
+  }
+};
+
+async function loadHardwareControls() {
+  const el = document.getElementById("hw-controls-grid");
+  if (!el) return;
+  try {
+    const res = await apiFetch(`/api/hardware/controls${_hwNodeQuery()}`);
+    if (!res.success) {
+      el.innerHTML = `<div class="mono cell-muted" style="padding:12px;border:1px dashed var(--border-color,#2a2f3a);border-radius:8px;">Phase 2 controls unavailable on this node (${escapeHtml(res.error || "update Native Bridge APK")}).</div>`;
+      return;
+    }
+    const c = res.controls || {};
+    const cards = [];
+    if (c.vibrator || c.torch || c.tone) {
+      cards.push(`
+        <div style="padding:12px;border:1px solid var(--border-color,#2a2f3a);border-radius:8px;display:flex;flex-direction:column;gap:8px;">
+          <div class="mono" style="font-size:12px;font-weight:600;">⚡ Quick Actuators</div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            ${c.vibrator ? `<button type="button" class="btn btn-sm btn-secondary" onclick="runHwControl('VIBRATE',{duration_ms:400})">〰 Vibrate</button>` : ""}
+            ${c.torch ? `<button type="button" id="hw-torch-btn" class="btn btn-sm ${c.torch_enabled ? "btn-primary" : "btn-secondary"}" onclick="toggleHwTorch()">${c.torch_enabled ? "🔦 Torch: ON" : "🔦 Torch: OFF"}</button>` : ""}
+            ${c.tone ? `<button type="button" class="btn btn-sm btn-secondary" onclick="runHwControl('BEEP',{duration_ms:600,volume:90})">🔔 Beep</button>` : ""}
+          </div>
+          <div id="hw-act-status" class="mono cell-muted" style="font-size:11px;">Ready</div>
+        </div>`);
+    }
+    if (c.tts) {
+      cards.push(`
+        <div style="padding:12px;border:1px solid var(--border-color,#2a2f3a);border-radius:8px;display:flex;flex-direction:column;gap:8px;">
+          <div class="mono" style="font-size:12px;font-weight:600;">🗣 Text-to-Speech</div>
+          <div style="display:flex;gap:6px;">
+            <input type="text" id="hw-tts-input" class="form-input mono" placeholder="Say something on node..." style="flex:1;min-width:120px;">
+            <button type="button" class="btn btn-sm btn-primary" onclick="sendHwTts()">Speak</button>
+          </div>
+        </div>`);
+    }
+    if (c.volume && c.volumes) {
+      const m = c.volumes.music || { current: 0, max: 15 };
+      const a = c.volumes.alarm || { current: 0, max: 15 };
+      cards.push(`
+        <div style="padding:12px;border:1px solid var(--border-color,#2a2f3a);border-radius:8px;display:flex;flex-direction:column;gap:8px;">
+          <div class="mono" style="font-size:12px;font-weight:600;">🔊 Volume Control</div>
+          <label class="mono cell-muted" style="font-size:11px;">Music (${m.current}/${m.max})
+            <input type="range" min="0" max="${m.max}" value="${m.current}" onchange="runHwControl('VOLUME_SET',{stream:'music',level:Number(this.value)})" style="width:100%;">
+          </label>
+          <label class="mono cell-muted" style="font-size:11px;">Alarm (${a.current}/${a.max})
+            <input type="range" min="0" max="${a.max}" value="${a.current}" onchange="runHwControl('VOLUME_SET',{stream:'alarm',level:Number(this.value)})" style="width:100%;">
+          </label>
+        </div>`);
+    }
+    if (c.wifi) {
+      const w = c.wifi_info || {};
+      cards.push(`
+        <div style="padding:12px;border:1px solid var(--border-color,#2a2f3a);border-radius:8px;display:flex;flex-direction:column;gap:6px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <span class="mono" style="font-size:12px;font-weight:600;">📶 Wi-Fi / RF</span>
+            <button type="button" class="btn btn-sm btn-secondary" onclick="refreshHwWifi()">Scan</button>
+          </div>
+          <pre id="hw-wifi-out" class="mono" style="margin:0;font-size:11px;padding:6px;border-radius:6px;background:rgba(0,0,0,0.22);">${escapeHtml(`SSID: ${w.ssid || "-"}\nRSSI: ${w.rssi_dbm ?? "-"} dBm · ${w.frequency_mhz ?? "-"} MHz\nSpeed: ${w.link_speed_mbps ?? "-"} Mbps`)}</pre>
+        </div>`);
+    }
+    cards.push(`
+      <div style="padding:12px;border:1px solid var(--border-color,#2a2f3a);border-radius:8px;display:flex;flex-direction:column;gap:6px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <span class="mono" style="font-size:12px;font-weight:600;">📍 GPS &amp; Power</span>
+          <button type="button" class="btn btn-sm btn-secondary" onclick="refreshHwGps()">Get Fix</button>
+        </div>
+        <pre id="hw-gps-out" class="mono" style="margin:0;font-size:11px;padding:6px;border-radius:6px;background:rgba(0,0,0,0.22);">${escapeHtml(`GPS perm: ${c.gps_permission_granted ? "OK" : "missing"}\nADB WiFi perm: ${c.write_secure_settings ? "OK" : "grant via adb"}`)}</pre>
+      </div>`);
+    el.innerHTML = cards.join("");
+  } catch (err) {
+    el.innerHTML = `<div class="mono cell-muted" style="padding:12px;">Controls unavailable: ${escapeHtml(err.message)}</div>`;
+  }
+}
+
+let _hwTorchState = false;
+window.runHwControl = async function(action, params) {
+  const st = document.getElementById("hw-act-status");
+  if (st) st.textContent = `Running ${action}...`;
+  try {
+    const res = await apiFetch(`/api/hardware/controls${_hwNodeQuery()}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action, params: params || {} }),
+    });
+    if (st) st.textContent = res.success && (!res.data || res.data.ok !== false) ? `${action} OK` : `${action}: ${(res.data && res.data.error) || res.error || "failed"}`;
+    return res;
+  } catch (err) {
+    if (st) st.textContent = `${action} error: ${err.message}`;
+    return null;
+  }
+};
+
+window.toggleHwTorch = async function() {
+  const next = !_hwTorchState;
+  const res = await window.runHwControl("TORCH", { enabled: next });
+  if (res && res.data && res.data.ok) {
+    _hwTorchState = Boolean(res.data.torch_enabled);
+    const btn = document.getElementById("hw-torch-btn");
+    if (btn) {
+      btn.textContent = _hwTorchState ? "🔦 Torch: ON" : "🔦 Torch: OFF";
+      btn.classList.toggle("btn-primary", _hwTorchState);
+      btn.classList.toggle("btn-secondary", !_hwTorchState);
+    }
+  }
+};
+
+window.sendHwTts = async function() {
+  const inp = document.getElementById("hw-tts-input");
+  const text = inp ? inp.value.trim() : "";
+  if (!text) return;
+  await window.runHwControl("TTS_SPEAK", { text });
+};
+
+window.refreshHwWifi = async function() {
+  const out = document.getElementById("hw-wifi-out");
+  const res = await window.runHwControl("WIFI_INFO", { include_scan: true });
+  if (out && res && res.data) {
+    const d = res.data;
+    const nearby = (d.nearby || []).slice(0, 5).map(n => `  ${n.ssid || "(hidden)"}: ${n.rssi_dbm} dBm`).join("\n");
+    out.textContent = `SSID: ${d.ssid || "-"}\nRSSI: ${d.rssi_dbm ?? "-"} dBm · ${d.frequency_mhz ?? "-"} MHz\nSpeed: ${d.link_speed_mbps ?? "-"} Mbps${nearby ? "\nNearby:\n" + nearby : ""}`;
+  }
+};
+
+window.refreshHwGps = async function() {
+  const out = document.getElementById("hw-gps-out");
+  const res = await window.runHwControl("GPS_FIX", {});
+  if (out && res && res.data) {
+    const d = res.data;
+    out.textContent = d.ok
+      ? `Lat: ${Number(d.latitude).toFixed(6)}\nLon: ${Number(d.longitude).toFixed(6)}\nAcc: ${d.accuracy_m}m (${d.provider})`
+      : `GPS: ${d.error || "no fix"}`;
   }
 };
 

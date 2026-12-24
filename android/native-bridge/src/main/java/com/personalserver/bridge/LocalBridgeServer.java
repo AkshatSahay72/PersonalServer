@@ -66,6 +66,7 @@ public class LocalBridgeServer {
     private SensorBridgeManager sensorManager;
     private MicrophoneBridgeManager microphoneManager;
     private LiveMediaBridgeManager liveMediaManager;
+    private DeviceControlBridgeManager deviceControlManager;
     private RecoveryCoordinator recoveryCoordinator;
     private volatile MicrophoneBridgeManager.RecordingNotificationListener recordingNotificationListener = null;
     private volatile LiveMediaBridgeManager.LiveCallNotificationListener liveCallNotificationListener = null;
@@ -96,6 +97,7 @@ public class LocalBridgeServer {
         this.sensorManager = new SensorBridgeManager(this.context);
         this.microphoneManager = new MicrophoneBridgeManager(this.context);
         this.liveMediaManager = new LiveMediaBridgeManager(this.context);
+        this.deviceControlManager = new DeviceControlBridgeManager(this.context);
         this.recoveryCoordinator = new RecoveryCoordinator(this.context);
         this.executor = Executors.newCachedThreadPool();
     }
@@ -503,6 +505,17 @@ public class LocalBridgeServer {
             if (capability.isEmpty() || operation.isEmpty()) {
                 return buildErrorResponse(opId, capability, operation, "ERROR", "INVALID_REQUEST",
                         "Request requires non-empty 'capability' and 'operation'");
+            }
+
+            // Dispatch Phase 2 Device Controls (Vibrator, Torch, Volume, Beep, TTS, Wi-Fi, GPS, Power, ADB-WiFi)
+            if (operation.startsWith("CTRL_") || "device_control".equalsIgnoreCase(capability)) {
+                JSONObject ctrlOut = deviceControlManager.handleOperation(operation, params);
+                response.put("success", true);
+                response.put("status", "READY");
+                response.put("data", ctrlOut);
+                response.put("error_code", JSONObject.NULL);
+                response.put("error_message", JSONObject.NULL);
+                return response;
             }
 
             // Dispatch Sensor Operations (D3)
