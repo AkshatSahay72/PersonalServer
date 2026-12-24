@@ -1801,6 +1801,7 @@ class StorageMixin:
         MAX_UPLOAD_BYTES = app_mod.MAX_UPLOAD_BYTES
         resolve_target_node_endpoint = app_mod.resolve_target_node_endpoint
         resolve_safe_storage_path = app_mod.resolve_safe_storage_path
+        ensure_storage_root = app_mod.ensure_storage_root
         if path.startswith("/share/"):
             raw_share_sub = path[len("/share/"):].strip("/")
             parts = raw_share_sub.split("/")
@@ -2828,6 +2829,7 @@ class StorageMixin:
         STORAGE_ROOT = app_mod.STORAGE_ROOT
         resolve_target_node_endpoint = app_mod.resolve_target_node_endpoint
         resolve_safe_storage_path = app_mod.resolve_safe_storage_path
+        ensure_storage_root = app_mod.ensure_storage_root
         if path == "/storage/share":
             if not self.check_auth():
                 self.send_json(401, {"error": "Unauthorized"})
