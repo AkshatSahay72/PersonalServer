@@ -115,6 +115,7 @@ class LiveCallProvider:
 
         # Media streaming state
         self._media_socket: Optional[socket.socket] = None
+        self._media_write_lock = threading.Lock()
         self._media_thread: Optional[threading.Thread] = None
         self._stop_event = threading.Event()
         self._latest_jpeg_frame: Optional[bytes] = None
@@ -602,14 +603,16 @@ class LiveCallProvider:
 
             self.current_session.speaker_packets_sent += 1
 
-            if self._media_socket:
+            sock = self._media_socket
+            if sock:
                 try:
                     # Packet structure: MAGIC (4), Type (1), Length (4), Timestamp (8), Payload (2 bytes sr, 1 byte ch, pcm)
                     now_ms = int(time.time() * 1000)
                     meta = struct.pack(">HB", sample_rate, channels)
                     payload = meta + pcm_data
                     header = MAGIC_PSMS + bytes([TYPE_AUDIO_DOWNSTREAM]) + struct.pack(">IQ", len(payload), now_ms)
-                    self._media_socket.sendall(header + payload)
+                    with self._media_write_lock:
+                        sock.sendall(header + payload)
                     return True
                 except Exception as e:
                     logger.debug("Failed sending speaker audio to media socket: %s", e)
@@ -666,16 +669,20 @@ class LiveCallProvider:
                 break
             sock = None
             retries = 0
-            while not self._stop_event.is_set() and retries < 15:
+            while not self._stop_event.is_set() and retries < 20:
                 try:
-                    sock = socket.create_connection((self.bridge_host, port), timeout=2.0)
+                    sock = socket.create_connection((self.bridge_host, port), timeout=1.5)
                     sock.settimeout(30.0)
+                    try:
+                        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                    except Exception:
+                        pass
                     self._media_socket = sock
                     logger.info("Connected to Native MediaStreamServer on port %d", port)
                     break
                 except Exception:
                     retries += 1
-                    time.sleep(0.2)
+                    time.sleep(0.1)
 
             if not sock:
                 consecutive_failures += 1

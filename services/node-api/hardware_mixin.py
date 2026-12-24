@@ -110,13 +110,24 @@ class HardwareMixin:
         def _audio_writer_loop():
             try:
                 while not stop_ev.is_set() and not ws.closed:
-                    while audio_q and not ws.closed:
-                        pcm, sr, ch = audio_q.popleft()
-                        hdr = b"\x02" + struct.pack(">HB", int(sr), int(ch))
-                        ws.send_binary(hdr + pcm)
-                        mgr.live_call.mark_frame_consumed()
-                    audio_ev.wait(timeout=0.05)
-                    audio_ev.clear()
+                    if not audio_q:
+                        audio_ev.wait(timeout=0.04)
+                        audio_ev.clear()
+                        continue
+                    # Coalesce adjacent PCM chunks with matching sample_rate/channels
+                    # to reduce WS framing overhead and eliminate stutter behind video.
+                    pcm0, sr0, ch0 = audio_q.popleft()
+                    batch = bytearray(pcm0)
+                    max_batch_bytes = int(sr0 * ch0 * 2 * 0.08)  # ~80ms fixed slice
+                    while audio_q and len(batch) < max_batch_bytes:
+                        nxt_pcm, nxt_sr, nxt_ch = audio_q[0]
+                        if nxt_sr != sr0 or nxt_ch != ch0:
+                            break
+                        audio_q.popleft()
+                        batch.extend(nxt_pcm)
+                    hdr = b"\x02" + struct.pack(">HB", int(sr0), int(ch0))
+                    ws.send_binary(hdr + bytes(batch))
+                    mgr.live_call.mark_frame_consumed()
             except Exception:
                 stop_ev.set()
 
@@ -124,7 +135,7 @@ class HardwareMixin:
             last_ts = 0.0
             last_sent_t = 0.0
             last_status_t = 0.0
-            last_send_dur = 0.0
+            ema_send_dur = 0.0
             try:
                 while not stop_ev.is_set() and not ws.closed:
                     sess = mgr.live_call.current_session
@@ -133,8 +144,11 @@ class HardwareMixin:
                         break
 
                     now_t = time.time()
-                    adaptive_gap = max(min_frame_interval, last_send_dur * 1.2)
-                    if (now_t - last_sent_t) >= adaptive_gap:
+                    # Smooth EMA pacing prevents a single network hiccup from freezing video
+                    # while stepping down gracefully on sustained slow links.
+                    adaptive_gap = min(0.4, max(min_frame_interval, ema_send_dur * 1.25))
+                    # Briefly yield to queued audio so voice never stalls behind a JPEG frame.
+                    if (now_t - last_sent_t) >= adaptive_gap and len(audio_q) < 4:
                         frame, ts = mgr.live_call.get_latest_frame_with_timestamp()
                         if frame and ts > last_ts:
                             last_ts = ts
@@ -142,14 +156,15 @@ class HardwareMixin:
                             mgr.live_call.mark_frame_consumed()
                             t_send0 = time.monotonic()
                             ws.send_binary(b"\x01" + frame)
-                            last_send_dur = time.monotonic() - t_send0
+                            send_dur = time.monotonic() - t_send0
+                            ema_send_dur = send_dur if ema_send_dur == 0.0 else (0.7 * ema_send_dur + 0.3 * send_dur)
 
                     if now_t - last_status_t >= 2.0:
                         last_status_t = now_t
                         st = mgr.live_call.get_status()
                         ws.send_text(json.dumps({"type": "status", "status": st}))
 
-                    mgr.live_call.wait_for_next_frame(timeout=0.025)
+                    mgr.live_call.wait_for_next_frame(timeout=0.02)
             except Exception:
                 stop_ev.set()
 
