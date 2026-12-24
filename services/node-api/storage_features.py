@@ -13,6 +13,7 @@ import os
 import secrets
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -292,12 +293,34 @@ def list_large_files(storage_root: Path, min_bytes: int = 0, limit: int = 50, no
 
 
 def _load_json_safe(path: Path, default: Any) -> Any:
-    if not path.exists():
+    if not path or not path.exists():
         return default
     try:
         return json.loads(path.read_text(encoding="utf-8"))
     except Exception:
         return default
+
+
+def _load_first_existing_json(candidates: List[Path], default: Any) -> Tuple[Any, Optional[Path]]:
+    for cand in candidates:
+        if cand and cand.exists():
+            data = _load_json_safe(cand, None)
+            if data is not None:
+                return data, cand
+    return default, None
+
+
+def _get_controller_data_dir(base_dir: Path) -> Path:
+    try:
+        if str(base_dir) not in sys.path:
+            sys.path.insert(0, str(base_dir))
+        from config.platform_config import get_controller_paths
+        p = get_controller_paths()
+        if p and getattr(p, "data_dir", None):
+            return Path(p.data_dir)
+    except Exception:
+        pass
+    return base_dir / "controller" / "data"
 
 
 def _run_cmd_quiet(cmd: List[str], timeout: float = 2.0) -> str:
@@ -343,22 +366,44 @@ def is_safe_app_browse_path(base_dir: Path, target_str: str) -> Optional[Path]:
     return None
 
 
+def _format_source(src: Any) -> str:
+    if isinstance(src, str):
+        return src
+    if isinstance(src, dict):
+        repo = src.get("repository") or src.get("repo_url") or src.get("url") or ""
+        branch = src.get("branch") or ""
+        if repo and branch:
+            return f"{repo} ({branch})"
+        return repo or src.get("type") or ""
+    return ""
+
+
 def collect_app_storage(base_dir: Path, local_node_id: str, local_node_name: str, force_refresh: bool = False) -> Dict[str, Any]:
     """
-    Collects real App, Container, and PostgreSQL storage usage from cluster JSON
-    records and local Docker/udocker/filesystem state. Cached for 120s.
+    Collects real App, Container, and PostgreSQL storage usage from authoritative
+    controller data files (controller/data/apps.json, quick_deployments.json,
+    managed_databases.json).
+
+    SAFETY RULE:
+      A folder is marked `is_leftover=True` ONLY when NO app, container, or
+      database record exists for it. Failed or stopped apps are NOT leftovers.
     """
     now = time.time()
     with _APP_STORAGE_CACHE_LOCK:
         if not force_refresh and _APP_STORAGE_CACHE["data"] and (now - _APP_STORAGE_CACHE["ts"]) < _APP_STORAGE_TTL_SEC:
             return _APP_STORAGE_CACHE["data"]
 
+    ctrl_data_dir = _get_controller_data_dir(base_dir)
     entries: List[Dict[str, Any]] = []
     known_ids = set()
     known_slugs = set()
 
-    # 1. Deployed Applications (controller data/apps.json)
-    apps_db = _load_json_safe(base_dir / "data" / "apps.json", {"apps": {}})
+    # 1. Deployed Applications (authoritative: controller/data/apps.json)
+    apps_db, _ = _load_first_existing_json([
+        base_dir / "controller" / "data" / "apps.json",
+        ctrl_data_dir / "apps.json",
+        base_dir / "data" / "apps.json",
+    ], {"apps": {}})
     apps_map = apps_db.get("apps", apps_db) if isinstance(apps_db, dict) else {}
     if isinstance(apps_map, dict):
         for app_id, app in apps_map.items():
@@ -366,48 +411,56 @@ def collect_app_storage(base_dir: Path, local_node_id: str, local_node_name: str
                 continue
             name = app.get("name") or app_id
             slug = str(name).lower().replace(" ", "-")
-            known_ids.add(app_id)
+            known_ids.add(str(app_id))
+            known_ids.add(str(app_id).lower())
             known_slugs.add(slug)
-            node_id = app.get("target_node") or app.get("node_id") or local_node_id
+            node_id = app.get("selected_node") or app.get("target_node") or app.get("node_id") or local_node_id
             status = str(app.get("status") or "UNKNOWN").upper()
-            src_dir = base_dir / "storage" / "apps" / app_id
             alt_dir = base_dir / "storage" / "applications" / app_id
+            src_dir = base_dir / "storage" / "apps" / app_id
+            primary_dir = alt_dir if alt_dir.exists() else src_dir
             logs_dir = base_dir / "logs" / app_id
-            storage_path = str(src_dir if src_dir.exists() else (alt_dir if alt_dir.exists() else src_dir))
 
-            src_size, src_mtime = _dir_size_cached(src_dir)
-            alt_size, alt_mtime = _dir_size_cached(alt_dir)
-            log_size, log_mtime = _dir_size_cached(logs_dir)
-            total_size = src_size + alt_size + log_size
-            last_write = max(src_mtime, alt_mtime, log_mtime)
-            is_leftover = status in ("DELETED", "FAILED", "REMOVED") and total_size > 0
+            pri_size, pri_mtime = _dir_size_cached(primary_dir, max_age_sec=0.0 if force_refresh else _APP_STORAGE_TTL_SEC)
+            log_size, log_mtime = _dir_size_cached(logs_dir, max_age_sec=0.0 if force_refresh else _APP_STORAGE_TTL_SEC)
+            total_size = pri_size + log_size
+            last_write = max(pri_mtime, log_mtime)
+            deployments = app.get("deployments") or []
+            source_str = _format_source(app.get("source"))
 
+            # A record exists -> NEVER a leftover, even if status is FAILED or STOPPED
             entries.append({
                 "id": f"app:{app_id}",
-                "raw_id": app_id,
+                "raw_id": str(app_id),
+                "app_id": str(app_id),
                 "name": name,
-                "type": "app",
+                "type": "App",
                 "node": node_id,
                 "node_name": local_node_name if node_id == local_node_id else node_id,
-                "storage_path": storage_path,
+                "storage_path": str(primary_dir),
                 "size_bytes": total_size,
                 "size_human": _format_bytes_human(total_size),
-                "last_write": datetime.fromtimestamp(last_write, timezone.utc).isoformat() if last_write else app.get("updated_at"),
+                "last_write": datetime.fromtimestamp(last_write, timezone.utc).isoformat() if last_write else (app.get("updated_at") or app.get("created_at")),
                 "status": status,
-                "is_leftover": is_leftover,
-                "leftover_reason": f"App status is {status}" if is_leftover else "",
+                "is_leftover": False,
+                "leftover_reason": "",
+                "source": source_str,
                 "sections": {
-                    "source_code": {"path": str(src_dir), "size_bytes": src_size, "exists": src_dir.exists()},
-                    "container_image": {"ref": app.get("image") or f"ps-{slug}", "size_bytes": 0, "exists": False},
-                    "volumes": {"path": str(alt_dir), "size_bytes": alt_size, "exists": alt_dir.exists()},
+                    "source_code": {"path": str(primary_dir), "size_bytes": pri_size, "exists": primary_dir.exists()},
+                    "container_image": {"ref": app.get("image") or "", "size_bytes": 0, "exists": bool(app.get("image"))},
+                    "volumes": {"path": "", "size_bytes": 0, "exists": False},
                     "database_data": {"path": "", "size_bytes": 0, "exists": False},
                     "logs": {"path": str(logs_dir), "size_bytes": log_size, "exists": logs_dir.exists()},
-                    "old_deployments": {"count": len(app.get("deployments", []) or []), "size_bytes": 0},
+                    "old_deployments": {"count": len(deployments), "size_bytes": 0},
                 },
             })
 
-    # 2. Quick Container Deployments (config/quick_deployments.json)
-    quick_db = _load_json_safe(base_dir / "config" / "quick_deployments.json", {})
+    # 2. Quick Container Deployments (authoritative: controller/data/quick_deployments.json)
+    quick_db, _ = _load_first_existing_json([
+        base_dir / "controller" / "data" / "quick_deployments.json",
+        ctrl_data_dir / "quick_deployments.json",
+        base_dir / "config" / "quick_deployments.json",
+    ], {"deployments": {}})
     quick_list = quick_db.get("deployments", quick_db) if isinstance(quick_db, dict) else quick_db
     if isinstance(quick_list, dict):
         quick_items = list(quick_list.values())
@@ -418,41 +471,50 @@ def collect_app_storage(base_dir: Path, local_node_id: str, local_node_name: str
     for dep in quick_items:
         if not isinstance(dep, dict):
             continue
-        name = dep.get("name") or dep.get("app_name") or "container"
+        dep_id = str(dep.get("id") or dep.get("name") or "container")
+        name = dep.get("name") or dep.get("app_name") or dep_id
         slug = str(name).lower().replace(" ", "-")
+        known_ids.add(dep_id)
+        known_ids.add(dep_id.lower())
         known_slugs.add(slug)
         node_id = dep.get("node_id") or dep.get("node") or local_node_id
         status = str(dep.get("status") or "UNKNOWN").upper()
         home_dir = Path.home() / "apps" / slug
-        storage_path = str(home_dir if home_dir.exists() else (base_dir / "storage" / "images"))
-        sz, mt = _dir_size_cached(home_dir)
-        is_leftover = status in ("DELETED", "FAILED", "REMOVED") and sz > 0
+        storage_path = str(home_dir) if home_dir.exists() else ""
+        sz, mt = _dir_size_cached(home_dir, max_age_sec=0.0 if force_refresh else _APP_STORAGE_TTL_SEC) if home_dir.exists() else (0, 0.0)
+        source_str = dep.get("repo_url") or dep.get("image") or ""
         entries.append({
             "id": f"container:{slug}",
-            "raw_id": slug,
+            "raw_id": dep_id,
+            "app_id": dep_id,
             "name": name,
-            "type": "container",
+            "type": "Container",
             "node": node_id,
             "node_name": local_node_name if node_id == local_node_id else node_id,
             "storage_path": storage_path,
             "size_bytes": sz,
             "size_human": _format_bytes_human(sz),
-            "last_write": datetime.fromtimestamp(mt, timezone.utc).isoformat() if mt else dep.get("updated_at"),
+            "last_write": datetime.fromtimestamp(mt, timezone.utc).isoformat() if mt else (dep.get("updated_at") or dep.get("created_at")),
             "status": status,
-            "is_leftover": is_leftover,
-            "leftover_reason": f"Container status is {status}" if is_leftover else "",
+            "is_leftover": False,
+            "leftover_reason": "",
+            "source": source_str,
             "sections": {
                 "source_code": {"path": str(home_dir), "size_bytes": sz, "exists": home_dir.exists()},
-                "container_image": {"ref": dep.get("image") or f"ps-{slug}", "size_bytes": 0, "exists": bool(dep.get("image"))},
-                "volumes": {"path": dep.get("volume_path") or "", "size_bytes": 0, "exists": False},
+                "container_image": {"ref": dep.get("image") or "", "size_bytes": 0, "exists": bool(dep.get("image"))},
+                "volumes": {"path": dep.get("volume_path") or "", "size_bytes": 0, "exists": bool(dep.get("volume_path"))},
                 "database_data": {"path": "", "size_bytes": 0, "exists": False},
                 "logs": {"path": "", "size_bytes": 0, "exists": False},
                 "old_deployments": {"count": 0, "size_bytes": 0},
             },
         })
 
-    # 3. Managed PostgreSQL Databases (config/managed_databases.json)
-    pg_db = _load_json_safe(base_dir / "config" / "managed_databases.json", {})
+    # 3. Managed PostgreSQL Databases (authoritative: controller/data/managed_databases.json)
+    pg_db, _ = _load_first_existing_json([
+        base_dir / "controller" / "data" / "managed_databases.json",
+        ctrl_data_dir / "managed_databases.json",
+        base_dir / "config" / "managed_databases.json",
+    ], {"databases": {}})
     pg_items = pg_db.get("databases", pg_db) if isinstance(pg_db, dict) else pg_db
     if isinstance(pg_items, dict):
         pg_list = list(pg_items.values())
@@ -463,28 +525,32 @@ def collect_app_storage(base_dir: Path, local_node_id: str, local_node_name: str
     for db_rec in pg_list:
         if not isinstance(db_rec, dict):
             continue
-        name = db_rec.get("name") or db_rec.get("db_name") or "postgres"
+        db_id = str(db_rec.get("id") or db_rec.get("name") or "postgres")
+        name = db_rec.get("name") or db_rec.get("db_name") or db_id
         slug = str(name).lower().replace(" ", "-")
+        known_ids.add(db_id)
+        known_ids.add(db_id.lower())
         known_slugs.add(slug)
         node_id = db_rec.get("node_id") or local_node_id
         status = str(db_rec.get("status") or "UNKNOWN").upper()
         data_dir = Path(db_rec.get("data_dir") or f"/mnt/ps-docker/postgres/{slug}")
-        sz, mt = _dir_size_cached(data_dir)
-        is_leftover = status in ("DELETED", "FAILED", "REMOVED") and sz > 0
+        sz, mt = _dir_size_cached(data_dir, max_age_sec=0.0 if force_refresh else _APP_STORAGE_TTL_SEC) if data_dir.exists() else (0, 0.0)
         entries.append({
             "id": f"db:{slug}",
-            "raw_id": slug,
+            "raw_id": db_id,
+            "app_id": db_id,
             "name": name,
-            "type": "database",
+            "type": "Database",
             "node": node_id,
             "node_name": local_node_name if node_id == local_node_id else node_id,
             "storage_path": str(data_dir),
             "size_bytes": sz,
             "size_human": _format_bytes_human(sz),
-            "last_write": datetime.fromtimestamp(mt, timezone.utc).isoformat() if mt else db_rec.get("updated_at"),
+            "last_write": datetime.fromtimestamp(mt, timezone.utc).isoformat() if mt else (db_rec.get("updated_at") or db_rec.get("created_at")),
             "status": status,
-            "is_leftover": is_leftover,
-            "leftover_reason": f"Database status is {status}" if is_leftover else "",
+            "is_leftover": False,
+            "leftover_reason": "",
+            "source": db_rec.get("image") or "postgres:16-alpine",
             "sections": {
                 "source_code": {"path": "", "size_bytes": 0, "exists": False},
                 "container_image": {"ref": db_rec.get("image") or "postgres:16-alpine", "size_bytes": 0, "exists": True},
@@ -495,31 +561,33 @@ def collect_app_storage(base_dir: Path, local_node_id: str, local_node_name: str
             },
         })
 
-    # 4. Detect orphaned/leftover directories on disk (not matched by any active record)
-    for scan_root in (base_dir / "storage" / "apps", base_dir / "storage" / "applications"):
+    # 4. Detect genuine leftovers ONLY (no app, container, or database record exists)
+    for scan_root in (base_dir / "storage" / "applications", base_dir / "storage" / "apps"):
         if not scan_root.exists():
             continue
         try:
             for child in scan_root.iterdir():
                 if not child.is_dir() or child.name.startswith("."):
                     continue
-                if child.name in known_ids or child.name.lower() in known_slugs:
+                if child.name in known_ids or child.name.lower() in known_ids or child.name.lower() in known_slugs:
                     continue
-                sz, mt = _dir_size_cached(child)
+                sz, mt = _dir_size_cached(child, max_age_sec=0.0 if force_refresh else _APP_STORAGE_TTL_SEC)
                 entries.append({
                     "id": f"leftover:{child.name}",
                     "raw_id": child.name,
+                    "app_id": child.name,
                     "name": child.name,
-                    "type": "leftover",
+                    "type": "App",
                     "node": local_node_id,
                     "node_name": local_node_name,
                     "storage_path": str(child),
                     "size_bytes": sz,
                     "size_human": _format_bytes_human(sz),
                     "last_write": datetime.fromtimestamp(mt, timezone.utc).isoformat() if mt else None,
-                    "status": "ORPHANED",
+                    "status": "NO RECORD",
                     "is_leftover": True,
-                    "leftover_reason": "Directory on disk has no matching active app/deployment record.",
+                    "leftover_reason": "No app, container, or database record exists for this folder.",
+                    "source": "",
                     "sections": {
                         "source_code": {"path": str(child), "size_bytes": sz, "exists": True},
                         "container_image": {"ref": "", "size_bytes": 0, "exists": False},
@@ -532,37 +600,13 @@ def collect_app_storage(base_dir: Path, local_node_id: str, local_node_name: str
         except OSError:
             pass
 
-    # 5. Lightweight Docker/udocker runtime summary (never blocks >2s)
-    docker_summary: Dict[str, Any] = {"available": False, "raw": ""}
-    if shutil.which("docker"):
-        out = _run_cmd_quiet(["docker", "system", "df", "--format", "{{.Type}}: {{.Size}} ({{.Reclaimable}} reclaimable)"], timeout=2.0)
-        if out.strip():
-            docker_summary = {"available": True, "lines": [ln.strip() for ln in out.splitlines() if ln.strip()]}
-
-    # 6. Totals per node
-    per_node_totals: Dict[str, Dict[str, Any]] = {}
-    for e in entries:
-        nid = e["node"]
-        bucket = per_node_totals.setdefault(nid, {
-            "node_id": nid,
-            "node_name": e.get("node_name", nid),
-            "size_bytes": 0,
-            "items": 0,
-            "leftovers": 0,
-        })
-        bucket["size_bytes"] += int(e.get("size_bytes") or 0)
-        bucket["items"] += 1
-        if e.get("is_leftover"):
-            bucket["leftovers"] += 1
-    for b in per_node_totals.values():
-        b["size_human"] = _format_bytes_human(b["size_bytes"])
-
+    total_bytes = sum(int(e.get("size_bytes") or 0) for e in entries)
     payload = {
         "items": entries,
         "count": len(entries),
+        "total_bytes": total_bytes,
+        "total_human": _format_bytes_human(total_bytes),
         "leftover_count": sum(1 for e in entries if e.get("is_leftover")),
-        "per_node_totals": list(per_node_totals.values()),
-        "docker_summary": docker_summary,
         "cached_at": _utc_now_iso(),
         "cache_ttl_sec": int(_APP_STORAGE_TTL_SEC),
     }

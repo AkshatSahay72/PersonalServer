@@ -201,9 +201,10 @@
         const isSelected = n.name === selectedStorageNode || n.node_id === selectedStorageNode || (!selectedStorageNode && n.is_local);
         const noStorage = (n.storage_supported === false);
         const pct = parseUsagePct(n.storage);
-        const freeStr = n.storage?.available || "—";
         const lastSeen = (!isOnline && n.last_seen) ? `Last seen: ${fmtDate(n.last_seen)}` : "";
-        return `
+        const freeStr = (n.storage?.available && n.storage.available !== "-" && n.storage.available !== "N/A") ? String(n.storage.available).trim() : "";
+        const freeMeta = isOnline ? (freeStr ? `${esc(freeStr)} free · ${pct}%` : `${pct}% used`) : `Offline${lastSeen ? " · " + esc(lastSeen) : ""}`;
+      return `
           <a href="javascript:void(0)" class="explorer-node-card ${isSelected ? "active" : ""} ${!isOnline ? "node-offline" : ""} ${noStorage ? "disabled-node" : ""}" onclick="closeStorageDrawer(); openQuickAccess('home', ''); switchStorageNode('${esc(canonicalId)}')">
             <div class="explorer-node-card-head">
               <span class="${isOnline ? "text-online" : "text-offline"}" style="font-size:9px;">●</span>
@@ -212,7 +213,7 @@
             ${noStorage
               ? `<div class="cell-muted" style="font-size:10px;">Compute only</div>`
               : `<div class="explorer-node-usage-bar"><span style="width:${pct}%"></span></div>
-                 <div class="explorer-node-card-meta cell-muted">${isOnline ? `${esc(freeStr)} free · ${pct}%` : `Offline${lastSeen ? " · " + esc(lastSeen) : ""}`}</div>`
+                 <div class="explorer-node-card-meta cell-muted">${freeMeta}</div>`
             }
           </a>
         `;
@@ -241,14 +242,14 @@
     const nodeCards = (cachedStorageNodes || []).map(n => {
       const isOnline = (n.status || "").toUpperCase() === "ONLINE";
       const pct = parseUsagePct(n.storage);
-      const freeStr = n.storage?.available || "—";
+      const freeRaw = (n.storage?.available && n.storage.available !== "-" && n.storage.available !== "N/A") ? `${esc(String(n.storage.available).trim())} free` : "";
       const cid = n.node_id || n.name;
       return `
         <button type="button" class="mobile-drive-card ${!isOnline ? "node-offline" : ""}" onclick="switchStorageNode('${esc(cid)}'); document.getElementById('storage-mobile-start').style.display='none';">
           <div class="mobile-drive-top">
             <span class="${isOnline ? "text-online" : "text-offline"}">●</span>
             <strong>${esc(n.name || cid)}</strong>
-            <span class="cell-muted mono" style="margin-left:auto;font-size:11px;">${esc(freeStr)} free</span>
+            ${freeRaw ? `<span class="cell-muted mono" style="margin-left:auto;font-size:11px;">${freeRaw}</span>` : ""}
           </div>
           <div class="explorer-node-usage-bar"><span style="width:${pct}%"></span></div>
           <div class="cell-muted mono" style="font-size:11px;">${isOnline ? `${pct}% used` : `Offline${n.last_seen ? " · " + esc(fmtDate(n.last_seen)) : ""}`}</div>
@@ -287,10 +288,41 @@
     });
   }
 
+  function setAppStorageToolbarMode(active) {
+    const actionsEl = document.getElementById("storage-actions-container");
+    const nodePicker = document.querySelector(".explorer-node-picker");
+    const bottomBar = document.getElementById("storage-mobile-bottom-bar");
+    if (actionsEl) actionsEl.style.display = active ? "none" : "";
+    if (nodePicker) nodePicker.style.display = active ? "none" : "";
+    if (bottomBar) bottomBar.style.display = active ? "none" : "";
+  }
+
+  function setExplorerBreadcrumbs(parts) {
+    const bc = document.getElementById("storage-breadcrumbs");
+    if (!bc) return;
+    bc.innerHTML = parts.map((p, i) => {
+      const isLast = i === parts.length - 1;
+      const sep = i > 0 ? `<span class="cell-muted">&nbsp;&gt;&nbsp;</span>` : "";
+      if (isLast || !p.onclick) {
+        return `${sep}<span class="crumb ${isLast ? "current" : ""}">${esc(p.label)}</span>`;
+      }
+      return `${sep}<span class="crumb" style="cursor:pointer;" onclick="${p.onclick}">${esc(p.label)}</span>`;
+    }).join("");
+  }
+
+  function setExplorerStatusBar(leftText, rightText) {
+    const left = document.getElementById("storage-footer-stats-left");
+    const right = document.getElementById("storage-footer-stats-right");
+    if (left && leftText !== undefined) left.textContent = leftText;
+    if (right && rightText !== undefined) right.textContent = rightText;
+  }
+
   window.openQuickAccess = function (qa, homePath = "") {
     closeStorageDrawer();
     setActiveQA(qa);
     clearStorageSelection();
+    closeAppContextMenu();
+    setAppStorageToolbarMode(qa === "apps");
     const qaPanel = document.getElementById("storage-qa-panel");
     const tableWrap = document.getElementById("storage-table-wrap");
     const startEl = document.getElementById("storage-mobile-start");
@@ -550,116 +582,286 @@
   };
 
   // =========================================================================
-  // 5. App Storage (ONLY inside Quick Access, NEVER in Home)
+  // 5. App Storage — Minimal Windows File Explorer "Details" View
   // =========================================================================
+  let appStorageItems = [];
+  let appStorageSortKey = "name";
+  let appStorageSortDir = 1; // 1 = asc, -1 = desc
+  let appStorageSelectedId = null;
+
+  function sortAppItems(list) {
+    const arr = list.slice();
+    arr.sort((a, b) => {
+      let av = a[appStorageSortKey];
+      let bv = b[appStorageSortKey];
+      if (appStorageSortKey === "size_bytes") {
+        av = Number(av || 0);
+        bv = Number(bv || 0);
+        return (av - bv) * appStorageSortDir;
+      }
+      if (appStorageSortKey === "last_write") {
+        av = av ? new Date(av).getTime() : 0;
+        bv = bv ? new Date(bv).getTime() : 0;
+        return (av - bv) * appStorageSortDir;
+      }
+      if (appStorageSortKey === "node") {
+        av = String(a.node_name || a.node || "").toLowerCase();
+        bv = String(b.node_name || b.node || "").toLowerCase();
+      } else {
+        av = String(av || "").toLowerCase();
+        bv = String(bv || "").toLowerCase();
+      }
+      return av < bv ? -1 * appStorageSortDir : av > bv ? 1 * appStorageSortDir : 0;
+    });
+    return arr;
+  }
+
+  function sortArrow(key) {
+    if (appStorageSortKey !== key) return "";
+    return appStorageSortDir === 1 ? " ▲" : " ▼";
+  }
+
+  window.sortAppStorageBy = function (key) {
+    if (appStorageSortKey === key) appStorageSortDir *= -1;
+    else { appStorageSortKey = key; appStorageSortDir = 1; }
+    drawAppStorageTable();
+  };
+
   async function renderAppStorageView(forceRefresh) {
     const qaPanel = document.getElementById("storage-qa-panel");
+    setExplorerBreadcrumbs([{ label: "App Storage" }]);
     try {
-      const qs = `?refresh=${forceRefresh ? "1" : "0"}${nodeParam()}`;
-      const data = await apiFetch(`/storage/apps${qs}`);
-      const items = data.items || [];
-      const totals = data.per_node_totals || [];
-
-      const totalsHtml = totals.map(t => `
-        <div class="app-storage-total-card mono">
-          <strong>${esc(t.node_name || t.node_id)}</strong>
-          <span>${esc(t.size_human)}</span>
-          <span class="cell-muted">${t.items} item${t.items === 1 ? "" : "s"}${t.leftovers ? ` · ${t.leftovers} leftover` : ""}</span>
-        </div>
-      `).join("");
-
-      const rowsHtml = items.length ? items.map((e, idx) => {
-        const s = e.sections || {};
-        return `
-          <div class="app-storage-item ${e.is_leftover ? "is-leftover" : ""}">
-            <div class="app-storage-row" onclick="toggleAppStorageExpand(${idx})">
-              <div class="app-storage-main">
-                <div class="mono" style="font-weight:600;">${esc(e.name)} ${e.is_leftover ? `<span class="badge badge-danger">Leftover</span>` : ""}</div>
-                <div class="cell-muted mono" style="font-size:11px;">${esc(e.type)} · ${esc(e.node_name || e.node)} · ${esc(e.storage_path)}</div>
-              </div>
-              <div class="app-storage-metrics mono">
-                <span>${esc(e.size_human)}</span>
-                <span class="cell-muted">${esc(e.status)}</span>
-              </div>
-            </div>
-            <div class="app-storage-details" id="app-st-detail-${idx}" style="display:none;">
-              <div class="detail-grid mono">
-                <div class="detail-item"><span class="detail-label">Source Code</span><span class="detail-value">${s.source_code?.exists ? `${esc(s.source_code.path)} (${fmtBytes(s.source_code.size_bytes)})` : "None"}</span></div>
-                <div class="detail-item"><span class="detail-label">Container Image</span><span class="detail-value">${esc(s.container_image?.ref || "None")}</span></div>
-                <div class="detail-item"><span class="detail-label">Volumes</span><span class="detail-value">${s.volumes?.exists ? `${esc(s.volumes.path)} (${fmtBytes(s.volumes.size_bytes)})` : "None"}</span></div>
-                <div class="detail-item"><span class="detail-label">Database Data</span><span class="detail-value">${s.database_data?.exists ? `${esc(s.database_data.path)} (${fmtBytes(s.database_data.size_bytes)})` : "None"}</span></div>
-                <div class="detail-item"><span class="detail-label">Logs</span><span class="detail-value">${s.logs?.exists ? `${esc(s.logs.path)} (${fmtBytes(s.logs.size_bytes)})` : "None"}</span></div>
-                <div class="detail-item"><span class="detail-label">Old Deployments</span><span class="detail-value">${s.old_deployments?.count || 0}</span></div>
-                <div class="detail-item"><span class="detail-label">Last Write</span><span class="detail-value">${fmtDate(e.last_write)}</span></div>
-              </div>
-              <div style="display:flex; gap:8px; margin-top:10px; flex-wrap:wrap;">
-                <button type="button" class="btn btn-sm" onclick="browseAppFolderReadOnly('${esc(e.storage_path)}')">Open Folder (Read-Only)</button>
-                ${e.is_leftover ? `<button type="button" class="btn btn-sm btn-danger" onclick="cleanupAppLeftover('${esc(e.id)}', '${esc(e.name)}')">Clean Up Leftover</button>` : ""}
-              </div>
-            </div>
-          </div>
-        `;
-      }).join("") : `<div class="cell-muted mono" style="padding:18px;">No app, container, or database storage records found on this node.</div>`;
-
-      qaPanel.innerHTML = `
-        <div class="qa-header">
-          <div>
-            <span class="qa-title">App Storage</span>
-            <span class="cell-muted mono" style="margin-left:8px; font-size:11px;">Cached · TTL ${data.cache_ttl_sec || 120}s</span>
-          </div>
-          <button type="button" class="btn btn-sm" onclick="window._refreshAppStorage()">⟳ Refresh Sizes</button>
-        </div>
-        ${totalsHtml ? `<div class="app-storage-totals">${totalsHtml}</div>` : ""}
-        <div class="app-storage-list">${rowsHtml}</div>
-        <div id="app-storage-ro-browser" style="display:none; margin-top:12px;"></div>
-      `;
+      const data = await apiFetch(`/storage/apps?refresh=${forceRefresh ? "1" : "0"}`);
+      appStorageItems = data.items || [];
+      if (appStorageSelectedId && !appStorageItems.some(x => x.id === appStorageSelectedId)) {
+        appStorageSelectedId = null;
+      }
+      const totalHuman = data.total_human || fmtBytes(data.total_bytes || 0);
+      setExplorerStatusBar(`${appStorageItems.length} item${appStorageItems.length === 1 ? "" : "s"} · ${totalHuman}`, "");
+      drawAppStorageTable();
     } catch (err) {
-      qaPanel.innerHTML = `<div class="qa-error mono">Failed to load App Storage: ${esc(err.message)}</div>`;
+      if (qaPanel) qaPanel.innerHTML = `<div class="qa-error mono">Failed to load App Storage: ${esc(err.message)}</div>`;
     }
   }
+
+  function drawAppStorageTable() {
+    const qaPanel = document.getElementById("storage-qa-panel");
+    if (!qaPanel) return;
+    const sorted = sortAppItems(appStorageItems);
+    const sel = appStorageItems.find(x => x.id === appStorageSelectedId) || null;
+
+    const rowsHtml = sorted.length ? sorted.map(e => {
+      const isSel = e.id === appStorageSelectedId;
+      const eid = esc(e.id);
+      return `
+        <tr class="app-dt-row ${isSel ? "selected" : ""}"
+            data-app-id="${eid}"
+            onclick="onAppRowClick(event, '${eid}')"
+            ondblclick="openAppFolderById('${eid}')"
+            oncontextmenu="openAppContextMenu(event, '${eid}')">
+          <td class="app-dt-name">
+            <span class="file-icon">📁</span>
+            <span class="app-dt-name-text">${esc(e.name)}</span>
+            ${e.is_leftover ? `<span class="app-leftover-tag">Leftover</span>` : ""}
+          </td>
+          <td class="mono app-dt-muted">${esc(e.status)}</td>
+          <td class="app-dt-muted">${esc(e.type)}</td>
+          <td class="app-dt-muted">${esc(e.node_name || e.node)}</td>
+          <td class="mono app-dt-size">${esc(e.size_human)}</td>
+          <td class="mono app-dt-muted">${esc(fmtDate(e.last_write))}</td>
+          <td class="app-dt-menu-cell">
+            <button type="button" class="app-dt-kebab" title="Actions" onclick="event.stopPropagation(); openAppContextMenu(event, '${eid}')">⋮</button>
+          </td>
+        </tr>
+      `;
+    }).join("") : `<tr><td colspan="7" class="cell-muted mono" style="padding:20px; text-align:center;">No app storage items found.</td></tr>`;
+
+    qaPanel.innerHTML = `
+      <div class="app-dt-shell ${sel ? "has-details" : ""}">
+        <div class="app-dt-main">
+          <div class="app-dt-toolbar">
+            <span class="app-dt-title">App Storage</span>
+            <button type="button" class="explorer-icon-btn app-dt-refresh" title="Refresh" aria-label="Refresh App Storage" onclick="window._refreshAppStorage()">⟳</button>
+          </div>
+          <div class="app-dt-table-wrap">
+            <table class="data-table app-dt-table">
+              <thead>
+                <tr>
+                  <th onclick="sortAppStorageBy('name')">Name${sortArrow("name")}</th>
+                  <th onclick="sortAppStorageBy('status')">Status${sortArrow("status")}</th>
+                  <th onclick="sortAppStorageBy('type')">Type${sortArrow("type")}</th>
+                  <th onclick="sortAppStorageBy('node')">Node${sortArrow("node")}</th>
+                  <th onclick="sortAppStorageBy('size_bytes')" style="text-align:right;">Size${sortArrow("size_bytes")}</th>
+                  <th onclick="sortAppStorageBy('last_write')">Date modified${sortArrow("last_write")}</th>
+                  <th style="width:32px;"></th>
+                </tr>
+              </thead>
+              <tbody>${rowsHtml}</tbody>
+            </table>
+          </div>
+        </div>
+        ${sel ? renderAppDetailsPaneHtml(sel) : ""}
+      </div>
+    `;
+  }
+
+  function renderAppDetailsPaneHtml(e) {
+    const s = e.sections || {};
+    const fields = [];
+    if (e.app_id) fields.push(["App ID", e.app_id, true]);
+    if (e.storage_path) fields.push(["Path", e.storage_path, true, true]);
+    if (e.source) fields.push(["Source", e.source, false]);
+    if (s.container_image?.ref) fields.push(["Image", s.container_image.ref, true]);
+    if (s.volumes?.exists && s.volumes?.path) fields.push(["Volumes", `${s.volumes.path} (${fmtBytes(s.volumes.size_bytes)})`, true]);
+    if (s.database_data?.exists && s.database_data?.path) fields.push(["Database", `${s.database_data.path} (${fmtBytes(s.database_data.size_bytes)})`, true]);
+    if (s.logs?.exists && s.logs?.path) fields.push(["Logs", `${s.logs.path} (${fmtBytes(s.logs.size_bytes)})`, true]);
+    if (s.old_deployments?.count > 0) fields.push(["Old deployments", String(s.old_deployments.count), false]);
+
+    const rows = fields.map(([label, val, isMono, canCopy]) => `
+      <div class="app-dp-field">
+        <div class="app-dp-label">${esc(label)}</div>
+        <div class="app-dp-value ${isMono ? "mono" : ""}">
+          <span class="app-dp-val-text">${esc(val)}</span>
+          ${canCopy ? `<button type="button" class="btn btn-sm app-dp-copy" onclick="copyAppPath('${esc(val)}')">Copy</button>` : ""}
+        </div>
+      </div>
+    `).join("");
+
+    return `
+      <aside class="app-dt-details" id="app-dt-details">
+        <div class="app-dp-head">
+          <div class="app-dp-head-title">
+            <span class="file-icon">📁</span>
+            <span>${esc(e.name)}</span>
+          </div>
+          <button type="button" class="explorer-icon-btn" title="Close" onclick="closeAppDetailsPane()">✕</button>
+        </div>
+        <div class="app-dp-meta mono cell-muted">${esc(e.type)} · ${esc(e.status)} · ${esc(e.size_human)}</div>
+        ${e.is_leftover ? `<div class="app-dp-leftover-note">No app, container, or database record exists for this folder.</div>` : ""}
+        <div class="app-dp-fields">${rows}</div>
+        <div class="app-dp-actions">
+          ${e.storage_path ? `<button type="button" class="btn btn-sm btn-primary" onclick="openAppFolderById('${esc(e.id)}')">Open</button>` : ""}
+          ${e.storage_path ? `<button type="button" class="btn btn-sm" onclick="copyAppPath('${esc(e.storage_path)}')">Copy path</button>` : ""}
+          ${e.is_leftover ? `<button type="button" class="btn btn-sm" onclick="cleanupAppLeftoverById('${esc(e.id)}')">Clean up</button>` : ""}
+        </div>
+      </aside>
+    `;
+  }
+
+  window.onAppRowClick = function (_ev, id) {
+    appStorageSelectedId = id;
+    drawAppStorageTable();
+  };
+
+  window.closeAppDetailsPane = function () {
+    appStorageSelectedId = null;
+    drawAppStorageTable();
+  };
+
+  window.copyAppPath = function (pathText) {
+    if (!pathText) return;
+    navigator.clipboard?.writeText(pathText).catch(() => {});
+  };
+
+  window.openAppFolderById = function (id) {
+    const item = appStorageItems.find(x => x.id === id);
+    if (!item || !item.storage_path) return;
+    browseAppFolderReadOnly(item.storage_path, item.name);
+  };
+
+  window.openAppContextMenu = function (ev, id) {
+    ev.preventDefault();
+    ev.stopPropagation();
+    closeAppContextMenu();
+    const item = appStorageItems.find(x => x.id === id);
+    if (!item) return;
+    appStorageSelectedId = id;
+    const menu = document.createElement("div");
+    menu.id = "app-dt-context-menu";
+    menu.className = "app-dt-ctx-menu";
+    menu.style.left = `${Math.min(ev.clientX, window.innerWidth - 170)}px`;
+    menu.style.top = `${Math.min(ev.clientY, window.innerHeight - 140)}px`;
+    menu.innerHTML = `
+      ${item.storage_path ? `<button type="button" onclick="closeAppContextMenu(); openAppFolderById('${esc(item.id)}')">Open</button>` : ""}
+      ${item.storage_path ? `<button type="button" onclick="closeAppContextMenu(); copyAppPath('${esc(item.storage_path)}')">Copy path</button>` : ""}
+      ${item.is_leftover ? `<button type="button" onclick="closeAppContextMenu(); cleanupAppLeftoverById('${esc(item.id)}')">Clean up</button>` : ""}
+    `;
+    document.body.appendChild(menu);
+    setTimeout(() => document.addEventListener("click", closeAppContextMenu, { once: true }), 0);
+  };
+
+  window.closeAppContextMenu = function () {
+    document.getElementById("app-dt-context-menu")?.remove();
+  };
 
   window._refreshAppStorage = function () {
     renderAppStorageView(true);
   };
 
-  window.toggleAppStorageExpand = function (idx) {
-    const el = document.getElementById(`app-st-detail-${idx}`);
-    if (el) el.style.display = (el.style.display === "none") ? "block" : "none";
-  };
-
-  window.browseAppFolderReadOnly = async function (folderPath) {
-    const host = document.getElementById("app-storage-ro-browser");
-    if (!host) return;
-    host.style.display = "block";
-    host.innerHTML = `<div class="cell-muted mono" style="padding:12px;">Loading read-only folder...</div>`;
+  window.browseAppFolderReadOnly = async function (folderPath, appName = "") {
+    const qaPanel = document.getElementById("storage-qa-panel");
+    if (!qaPanel) return;
+    const label = appName || folderPath.split("/").filter(Boolean).pop() || "Folder";
+    setExplorerBreadcrumbs([
+      { label: "App Storage", onclick: "openQuickAccess('apps')" },
+      { label }
+    ]);
+    qaPanel.innerHTML = `<div class="cell-muted mono" style="padding:16px;">Loading folder...</div>`;
     try {
-      const data = await apiFetch(`/storage/apps/browse?path=${encodeURIComponent(folderPath)}${nodeParam()}`);
+      const data = await apiFetch(`/storage/apps/browse?path=${encodeURIComponent(folderPath)}`);
       const items = data.items || [];
-      host.innerHTML = `
-        <div class="qa-header">
-          <span class="mono" style="font-size:12px;">🔒 Read-Only: ${esc(data.path)}</span>
-          <button type="button" class="btn btn-sm" onclick="document.getElementById('app-storage-ro-browser').style.display='none'">Close</button>
-        </div>
-        <div class="qa-list">
-          ${items.length ? items.map(it => `
-            <div class="qa-row" ${it.is_dir ? `onclick="browseAppFolderReadOnly('${esc(data.path + "/" + it.name)}')"` : ""}>
-              <span class="file-icon">${it.is_dir ? "📁" : "📄"}</span>
-              <div class="qa-row-main"><div class="mono qa-row-title">${esc(it.name)}</div></div>
-              <span class="mono cell-muted">${it.is_dir ? "Folder" : fmtBytes(it.size_bytes)}</span>
+      const totalB = items.reduce((acc, it) => acc + (it.is_dir ? 0 : Number(it.size_bytes || 0)), 0);
+      setExplorerStatusBar(`${items.length} item${items.length === 1 ? "" : "s"} · ${fmtBytes(totalB)}`, "Read-only");
+      const rows = items.length ? items.map(it => {
+        const nextPath = `${data.path.replace(/\/+$/, "")}/${it.name}`;
+        return `
+          <tr class="app-dt-row" ${it.is_dir ? `ondblclick="browseAppFolderReadOnly('${esc(nextPath)}', '${esc(it.name)}')" onclick="browseAppFolderReadOnly('${esc(nextPath)}', '${esc(it.name)}')"` : ""}>
+            <td class="app-dt-name"><span class="file-icon">${it.is_dir ? "📁" : "📄"}</span><span class="app-dt-name-text">${esc(it.name)}</span></td>
+            <td class="app-dt-muted">${it.is_dir ? "Folder" : "File"}</td>
+            <td class="mono app-dt-size">${it.is_dir ? "—" : fmtBytes(it.size_bytes)}</td>
+            <td class="mono app-dt-muted">${esc(fmtDate(it.modified ? it.modified * 1000 : null))}</td>
+          </tr>
+        `;
+      }).join("") : `<tr><td colspan="4" class="cell-muted mono" style="padding:20px; text-align:center;">Empty folder.</td></tr>`;
+
+      qaPanel.innerHTML = `
+        <div class="app-dt-main">
+          <div class="app-dt-toolbar">
+            <div style="display:flex; align-items:center; gap:8px; min-width:0;">
+              <button type="button" class="explorer-icon-btn" title="Back to App Storage" onclick="openQuickAccess('apps')">←</button>
+              <span class="app-dt-title" style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${esc(label)}</span>
+              <span class="app-leftover-tag">Read-only</span>
             </div>
-          `).join("") : `<div class="cell-muted mono" style="padding:12px;">Empty folder.</div>`}
+          </div>
+          <div class="app-dt-table-wrap">
+            <table class="data-table app-dt-table">
+              <thead><tr><th>Name</th><th>Type</th><th style="text-align:right;">Size</th><th>Date modified</th></tr></thead>
+              <tbody>${rows}</tbody>
+            </table>
+          </div>
         </div>
       `;
     } catch (err) {
-      host.innerHTML = `<div class="qa-error mono">Cannot open folder: ${esc(err.message)}</div>`;
+      qaPanel.innerHTML = `<div class="qa-error mono">Cannot open folder: ${esc(err.message)} <button type="button" class="btn btn-sm" style="margin-left:8px;" onclick="openQuickAccess('apps')">Back</button></div>`;
     }
   };
 
-  window.cleanupAppLeftover = async function (id, name) {
+  window.cleanupAppLeftoverById = function (id) {
+    const item = appStorageItems.find(x => x.id === id);
+    if (!item || !item.is_leftover) return;
+    cleanupAppLeftover(item.id, item.name, item.storage_path, item.size_human);
+  };
+
+  window.cleanupAppLeftover = async function (id, name, path = "", sizeHuman = "") {
+    const details = [
+      `App: ${name}`,
+      path ? `Path: ${path}` : "",
+      sizeHuman ? `Size: ${sizeHuman}` : ""
+    ].filter(Boolean).join("\n");
     const ok = await showCustomConfirm({
-      title: "Clean Up Leftover Data",
-      message: `Remove orphaned/leftover storage for "${name}"?\nActive apps and databases are never touched.`,
-      confirmText: "Clean Up",
+      title: "Clean Up Leftover Folder",
+      message: `${details}\n\nThe server will re-check that no app or database record exists before deleting.`,
+      confirmText: "Clean up",
       isDanger: true
     });
     if (!ok) return;
@@ -669,9 +871,10 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id, confirmed: true })
       });
+      appStorageSelectedId = null;
       renderAppStorageView(true);
     } catch (err) {
-      showCustomAlert({ title: "Cleanup Failed", message: err.message, isError: true });
+      showCustomAlert({ title: "Cleanup Blocked", message: err.message, isError: true });
     }
   };
 

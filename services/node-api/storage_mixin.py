@@ -1877,6 +1877,11 @@ class StorageMixin:
             local_nid = cfg.get("NODE_ID", cfg.get("node_id", ""))
             local_name = cfg.get("NODE_NAME", cfg.get("name", local_nid))
             data = collect_app_storage(BASE_DIR, local_nid, local_name, force_refresh=True)
+            # Safety re-check: refuse cleanup if ANY record exists for this id (even failed/stopped)
+            existing_record = next((e for e in data.get("items", []) if e.get("id") == target_id and not e.get("is_leftover")), None)
+            if existing_record:
+                self.send_json(409, {"error": f"Refusing cleanup: record '{existing_record.get('name')}' still exists (status: {existing_record.get('status')})."})
+                return True
             match = next((e for e in data.get("items", []) if e.get("id") == target_id and e.get("is_leftover")), None)
             if not match:
                 self.send_json(404, {"error": "Flagged leftover item not found (refusing to delete active app data)"})
