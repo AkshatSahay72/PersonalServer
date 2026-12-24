@@ -334,6 +334,30 @@ class HardwareMixin:
                 self.send_json(500, {"error": f"Failed to retrieve recording: {e}"})
                 return True
 
+        # 3b2g. Managed PostgreSQL Databases (Neon-style): GET /api/databases
+        if path in ("/databases", "/api/databases"):
+            if not self.check_auth():
+                self.send_json(401, {"error": "Unauthorized"})
+                return True
+            try:
+                from config.managed_services import list_databases
+                self.send_json(200, list_databases())
+            except Exception as exc:
+                self.send_json(500, {"success": False, "error": str(exc)})
+            return True
+
+        # 3b2h. Quick Container Deployments (Render/Vercel-style, no sleep): GET /api/deploy/quick
+        if path in ("/deploy/quick", "/api/deploy/quick"):
+            if not self.check_auth():
+                self.send_json(401, {"error": "Unauthorized"})
+                return True
+            try:
+                from config.managed_services import list_quick_deployments
+                self.send_json(200, list_quick_deployments())
+            except Exception as exc:
+                self.send_json(500, {"success": False, "error": str(exc)})
+            return True
+
         # 3b2f2. Spatial Stage 2 — Multi-Sensor Presence Fusion Score: GET /hardware/spatial/fusion
         if path in ("/hardware/spatial/fusion", "/api/hardware/spatial/fusion"):
             if not self.check_auth():
@@ -833,6 +857,76 @@ class HardwareMixin:
             except Exception as e:
                 self.send_json(500, {"error": f"Failed updating live call session: {e}"})
                 return True
+
+        # 0a3h. Managed PostgreSQL Create: POST /api/databases
+        if path in ("/databases", "/api/databases"):
+            if not self.check_auth():
+                self.send_json(401, {"error": "Unauthorized"})
+                return True
+            body = self.read_json_body() or {}
+            try:
+                from config.managed_services import create_postgres_database
+                res = create_postgres_database(
+                    name=str(body.get("name") or ""),
+                    db_user=str(body.get("user") or ""),
+                    db_name=str(body.get("database") or ""),
+                )
+                self.send_json(200 if res.get("success") else 400, res)
+            except Exception as exc:
+                self.send_json(500, {"success": False, "error": str(exc)})
+            return True
+
+        # 0a3i. Managed PostgreSQL Delete: POST /api/databases/delete
+        if path in ("/databases/delete", "/api/databases/delete"):
+            if not self.check_auth():
+                self.send_json(401, {"error": "Unauthorized"})
+                return True
+            body = self.read_json_body() or {}
+            try:
+                from config.managed_services import delete_postgres_database
+                res = delete_postgres_database(str(body.get("id") or body.get("name") or ""))
+                self.send_json(200 if res.get("success") else 400, res)
+            except Exception as exc:
+                self.send_json(500, {"success": False, "error": str(exc)})
+            return True
+
+        # 0a3j. Quick Container Deploy Create: POST /api/deploy/quick
+        if path in ("/deploy/quick", "/api/deploy/quick"):
+            if not self.check_auth():
+                self.send_json(401, {"error": "Unauthorized"})
+                return True
+            body = self.read_json_body() or {}
+            try:
+                from config.managed_services import deploy_quick_app
+                res = deploy_quick_app(
+                    name=str(body.get("name") or ""),
+                    image=str(body.get("image") or ""),
+                    repo_url=str(body.get("repo_url") or ""),
+                    container_port=int(body.get("port") or 8080),
+                    env=body.get("env") if isinstance(body.get("env"), dict) else {},
+                    runtime_pref=str(body.get("runtime") or "auto"),
+                )
+                self.send_json(200 if res.get("success") else 400, res)
+            except Exception as exc:
+                self.send_json(500, {"success": False, "error": str(exc)})
+            return True
+
+        # 0a3k. Quick Container Deploy Action (stop/start/delete/logs): POST /api/deploy/quick/action
+        if path in ("/deploy/quick/action", "/api/deploy/quick/action"):
+            if not self.check_auth():
+                self.send_json(401, {"error": "Unauthorized"})
+                return True
+            body = self.read_json_body() or {}
+            try:
+                from config.managed_services import manage_quick_deployment
+                res = manage_quick_deployment(
+                    dep_id=str(body.get("id") or body.get("name") or ""),
+                    action=str(body.get("action") or ""),
+                )
+                self.send_json(200 if res.get("success") else 400, res)
+            except Exception as exc:
+                self.send_json(500, {"success": False, "error": str(exc)})
+            return True
 
         # 0a3g. Spatial Stage 1 — Reset Empty-Room Baseline: POST /hardware/spatial/reset
         if path in ("/hardware/spatial/reset", "/api/hardware/spatial/reset"):

@@ -1265,6 +1265,58 @@
             </div>
           </div>
         </div>
+
+        <!-- Quick Container Deploy (Render/Vercel-style, Always-On) -->
+        <div class="section-card" style="margin-top:16px;">
+          <div class="panel-header" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+            <div>
+              <h2 class="panel-title">Quick Container Deploy (Docker / udocker)</h2>
+              <span id="qd-runtime-note" class="mono cell-muted" style="font-size:11px;">Checking runtime...</span>
+            </div>
+            <button type="button" class="btn btn-sm btn-secondary" onclick="loadQuickDeployments()">↻ Refresh</button>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin:10px 0;">
+            <input type="text" id="qd-name" class="form-input mono" placeholder="app-name" style="width:150px;">
+            <input type="text" id="qd-source" class="form-input mono" placeholder="https://github.com/... or nginx:alpine" style="flex:1;min-width:220px;">
+            <input type="number" id="qd-port" class="form-input mono" value="8080" min="1" max="65535" style="width:90px;" title="Container port">
+            <select id="qd-runtime" class="form-input mono" style="width:120px;">
+              <option value="auto">Auto</option>
+              <option value="docker">Docker (HP)</option>
+              <option value="udocker">udocker (Phone)</option>
+            </select>
+            <button type="button" class="btn btn-sm btn-primary" onclick="submitQuickDeploy()">Deploy Always-On</button>
+          </div>
+          <div id="qd-action-msg" class="mono cell-muted" style="font-size:11px;margin-bottom:8px;"></div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead><tr><th>App</th><th>Runtime</th><th>Status</th><th>Endpoint</th><th style="text-align:right;">Actions</th></tr></thead>
+              <tbody id="qd-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Managed PostgreSQL (Neon-Style Connection Strings) -->
+        <div class="section-card" style="margin-top:16px;">
+          <div class="panel-header" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+            <div>
+              <h2 class="panel-title">Managed PostgreSQL Databases (Neon-Style)</h2>
+              <span id="pg-runtime-note" class="mono cell-muted" style="font-size:11px;">Checking PostgreSQL runtime...</span>
+            </div>
+            <button type="button" class="btn btn-sm btn-secondary" onclick="loadManagedDatabases()">↻ Refresh</button>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin:10px 0;">
+            <input type="text" id="pg-new-name" class="form-input mono" placeholder="database-name" style="width:190px;">
+            <input type="text" id="pg-new-user" class="form-input mono" placeholder="user (default: ps_admin)" style="width:190px;">
+            <button type="button" class="btn btn-sm btn-primary" onclick="createManagedDb()">+ Create Postgres DB</button>
+          </div>
+          <div id="pg-action-msg" class="mono cell-muted" style="font-size:11px;margin-bottom:8px;"></div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead><tr><th>Database</th><th>Status</th><th>Host / Port</th><th>Connection URI</th><th style="text-align:right;">Actions</th></tr></thead>
+              <tbody id="pg-db-tbody"></tbody>
+            </table>
+          </div>
+        </div>
       </section>
 
       <!-- 6. SETTINGS VIEW -->
@@ -1958,5 +2010,6 @@
   <script src="/static/js/maintenance.js?v=1.8.1"></script>
   <script src="/static/js/live_call.js?v=1.8.1"></script>
   <script src="/static/js/hardware.js?v=1.0.0"></script>
+  <script src="/static/js/managed.js?v=1.0.0"></script>
 </body>
 </html>

@@ -88,6 +88,7 @@ function navigate() {
     loadStorageNodes().then(() => loadStorage(currentPath, selectedStorageNode));
   } else if (hash === "apps") {
     loadApps();
+    if (typeof loadManagedServices === "function") loadManagedServices();
   } else if (hash === "domains") {
     if (typeof loadDomains === "function") loadDomains();
   } else if (hash === "maintenance") {
