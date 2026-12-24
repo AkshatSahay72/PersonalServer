@@ -233,6 +233,86 @@ class HardwareMixin:
                 self.send_json(500, {"error": f"Failed to retrieve recording: {e}"})
                 return True
 
+        # 3b2c. Hardware Sensors Discovery & Telemetry (Phase 1): GET /hardware/sensors
+        if path in ("/hardware/sensors", "/api/hardware/sensors"):
+            if not self.check_auth():
+                self.send_json(401, {"error": "Unauthorized"})
+                return True
+            try:
+                import os as _os
+                from config.node_telemetry import get_system_info
+                sys_info = get_system_info() or {}
+                is_android = _os.path.exists("/data/data/com.termux") or _os.path.exists("/system/build.prop")
+                payload = {
+                    "is_android": is_android,
+                    "bridge_available": False,
+                    "sensors": {},
+                    "battery": sys_info.get("battery", {}),
+                    "thermals": sys_info.get("thermals", {}),
+                    "cpu": sys_info.get("cpu", {}),
+                    "memory": sys_info.get("memory", {}),
+                    "storage": sys_info.get("storage", {}),
+                    "platform": sys_info.get("platform", ""),
+                    "timestamp": time.time(),
+                }
+                if is_android:
+                    from agent.device_runtime.android.bridge import NativeAndroidBridge
+                    from agent.device_runtime.android.models import BridgeState
+                    bridge = NativeAndroidBridge.get_instance()
+                    if bridge.state == BridgeState.UNINITIALIZED:
+                        bridge.initialize()
+                    if bridge.is_ready():
+                        resp = bridge.discover_sensors(timeout=4.0)
+                        payload["bridge_available"] = bool(resp.success)
+                        if resp.success and isinstance(resp.data, dict):
+                            payload["sensors"] = resp.data.get("sensors", {})
+                        else:
+                            payload["bridge_error"] = resp.error_message or resp.error_code or "Discovery failed"
+                    else:
+                        payload["bridge_error"] = "Native Android bridge unavailable"
+                self.send_json(200, payload)
+                return True
+            except Exception as e:
+                self.send_json(500, {"error": f"Failed to discover hardware sensors: {e}"})
+                return True
+
+        # 3b2d. Hardware Sensor Read (Phase 1): GET /hardware/sensors/read
+        if path in ("/hardware/sensors/read", "/api/hardware/sensors/read"):
+            if not self.check_auth():
+                self.send_json(401, {"error": "Unauthorized"})
+                return True
+            session_id = (query.get("session_id", [""])[0] or "").strip()
+            sensor_type = (query.get("sensor_type", [""])[0] or "").strip() or None
+            max_samples = max(1, min(32, int(query.get("max_samples", [10])[0] or 10)))
+            if not session_id:
+                self.send_json(400, {"error": "Missing required query parameter 'session_id'"})
+                return True
+            try:
+                from agent.device_runtime.android.bridge import NativeAndroidBridge
+                from agent.device_runtime.android.models import BridgeState
+                bridge = NativeAndroidBridge.get_instance()
+                if bridge.state == BridgeState.UNINITIALIZED:
+                    bridge.initialize()
+                resp = bridge.read_sensor_session(
+                    session_id=session_id,
+                    max_samples=max_samples,
+                    sensor_type=sensor_type,
+                    timeout=4.0,
+                )
+                status_code = 200 if resp.success else 400
+                self.send_json(status_code, {
+                    "success": bool(resp.success),
+                    "session_id": session_id,
+                    "sensor_type": sensor_type,
+                    "data": resp.data or {},
+                    "error": resp.error_message if not resp.success else None,
+                    "error_code": resp.error_code if not resp.success else None,
+                })
+                return True
+            except Exception as e:
+                self.send_json(500, {"error": f"Failed to read sensor session: {e}"})
+                return True
+
         # 3b2b. Live Call / Camera Status & Thermals: GET /camera/status, /cctv/status, /hardware/live-call/status
         if path in (
             "/camera/status",
@@ -550,6 +630,82 @@ class HardwareMixin:
                 return True
             except Exception as e:
                 self.send_json(500, {"error": f"Failed updating live call session: {e}"})
+                return True
+
+        # 0a3d. Hardware Sensor Start (Phase 1): POST /hardware/sensors/start
+        if path in ("/hardware/sensors/start", "/api/hardware/sensors/start"):
+            if not self.check_auth():
+                self.send_json(401, {"error": "Unauthorized"})
+                return True
+            body = self.read_json_body() or {}
+            sensor_type = str(body.get("sensor_type") or "").strip().lower()
+            allowed_sensors = {"accelerometer", "gyroscope", "magnetometer", "ambient_light", "proximity"}
+            if sensor_type not in allowed_sensors:
+                self.send_json(400, {"error": f"Unsupported sensor_type '{sensor_type}'", "allowed": sorted(allowed_sensors)})
+                return True
+            interval_ms = max(50, min(5000, int(body.get("sampling_interval_ms", 250) or 250)))
+            max_dur_sec = max(5.0, min(300.0, float(body.get("max_duration_sec", 120.0) or 120.0)))
+            try:
+                from agent.device_runtime.android.bridge import NativeAndroidBridge
+                from agent.device_runtime.android.models import BridgeState
+                bridge = NativeAndroidBridge.get_instance()
+                if bridge.state == BridgeState.UNINITIALIZED:
+                    bridge.initialize()
+                resp = bridge.start_sensor_session(
+                    sensor_type=sensor_type,
+                    sampling_interval_ms=interval_ms,
+                    max_duration_sec=max_dur_sec,
+                    max_buffer_samples=32,
+                    timeout=5.0,
+                )
+                status_code = 200 if resp.success else 400
+                data = resp.data if isinstance(resp.data, dict) else {}
+                self.send_json(status_code, {
+                    "success": bool(resp.success),
+                    "sensor_type": sensor_type,
+                    "session_id": data.get("session_id"),
+                    "data": data,
+                    "error": resp.error_message if not resp.success else None,
+                    "error_code": resp.error_code if not resp.success else None,
+                })
+                return True
+            except Exception as e:
+                self.send_json(500, {"error": f"Failed to start sensor session: {e}"})
+                return True
+
+        # 0a3e. Hardware Sensor Stop (Phase 1): POST /hardware/sensors/stop
+        if path in ("/hardware/sensors/stop", "/api/hardware/sensors/stop"):
+            if not self.check_auth():
+                self.send_json(401, {"error": "Unauthorized"})
+                return True
+            body = self.read_json_body() or {}
+            session_id = str(body.get("session_id") or "").strip()
+            sensor_type = str(body.get("sensor_type") or "").strip().lower() or None
+            reason = str(body.get("reason") or "Stopped by operator")
+            if not session_id:
+                self.send_json(400, {"error": "Missing required field 'session_id'"})
+                return True
+            try:
+                from agent.device_runtime.android.bridge import NativeAndroidBridge
+                from agent.device_runtime.android.models import BridgeState
+                bridge = NativeAndroidBridge.get_instance()
+                if bridge.state == BridgeState.UNINITIALIZED:
+                    bridge.initialize()
+                resp = bridge.stop_sensor_session(
+                    session_id=session_id,
+                    reason=reason,
+                    sensor_type=sensor_type,
+                    timeout=4.0,
+                )
+                self.send_json(200 if resp.success else 400, {
+                    "success": bool(resp.success),
+                    "session_id": session_id,
+                    "data": resp.data or {},
+                    "error": resp.error_message if not resp.success else None,
+                })
+                return True
+            except Exception as e:
+                self.send_json(500, {"error": f"Failed to stop sensor session: {e}"})
                 return True
 
         # 0a2. Continuous Live Camera Streaming: POST /live-camera or /api/live-camera

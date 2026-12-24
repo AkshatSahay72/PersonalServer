@@ -70,7 +70,8 @@ function navigate() {
     domains: { main: "Domains & Routes", sub: "Cloudflare & reverse-proxy routing" },
     maintenance: { main: "Maintenance & Logs", sub: "Staggered maintenance, benchmarks & error traces" },
     settings: { main: "Settings", sub: "Cluster configuration" },
-    "live-call": { main: "Live Call", sub: "On-demand camera & two-way audio communication" }
+    "live-call": { main: "Live Call", sub: "On-demand camera & two-way audio communication" },
+    hardware: { main: "Hardware & Sensors", sub: "Dynamic node capabilities, telemetry & live sensors" }
   };
 
   const meta = titles[hash] || { main: "Dashboard", sub: "Cluster overview" };
@@ -93,6 +94,10 @@ function navigate() {
     if (typeof loadMaintenance === "function") loadMaintenance();
   } else if (hash === "live-call") {
     loadLiveCall();
+  } else if (hash === "hardware") {
+    if (typeof loadHardware === "function") loadHardware();
+  } else if (typeof stopAllHardwareSensors === "function") {
+    stopAllHardwareSensors();
   }
 }
 
