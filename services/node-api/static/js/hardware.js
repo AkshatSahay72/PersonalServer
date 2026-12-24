@@ -452,6 +452,128 @@ async function pollSpatialSample() {
   }
 }
 
+const _ROOM_MAP_KEY = "ps_room_map_positions_v1";
+let _roomMapNodes = [];
+let _roomMapDrag = null;
+
+function _loadRoomPositions() {
+  try {
+    return JSON.parse(localStorage.getItem(_ROOM_MAP_KEY) || "{}") || {};
+  } catch (_e) {
+    return {};
+  }
+}
+
+function _saveRoomPositions(pos) {
+  try {
+    localStorage.setItem(_ROOM_MAP_KEY, JSON.stringify(pos));
+  } catch (_e) {}
+}
+
+window.resetRoomMapLayout = function() {
+  try { localStorage.removeItem(_ROOM_MAP_KEY); } catch (_e) {}
+  renderRoomMap();
+};
+
+async function renderRoomMap() {
+  const svg = document.getElementById("hw-room-map");
+  if (!svg) return;
+  try {
+    const data = await apiFetch("/api/cluster");
+    const clusterNodes = (data.nodes || []).filter(n => n && n.node_id && n.status !== "REMOVED");
+    _roomMapNodes = [
+      { id: "__router__", label: "Wi-Fi Router", status: "ONLINE", isRouter: true },
+      ...clusterNodes.map(n => ({ id: n.node_id, label: n.name || n.hostname || n.node_id, status: n.status || "UNKNOWN", isRouter: false })),
+    ];
+  } catch (_e) {
+    if (!_roomMapNodes.length) {
+      _roomMapNodes = [{ id: "__router__", label: "Wi-Fi Router", status: "ONLINE", isRouter: true }];
+    }
+  }
+
+  const saved = _loadRoomPositions();
+  const defaults = [
+    [320, 48], [140, 155], [320, 175], [500, 155], [140, 68], [500, 68],
+  ];
+  _roomMapNodes.forEach((n, idx) => {
+    if (saved[n.id]) {
+      n.x = saved[n.id].x;
+      n.y = saved[n.id].y;
+    } else {
+      const d = defaults[idx % defaults.length];
+      n.x = d[0];
+      n.y = d[1];
+    }
+  });
+
+  _drawRoomMapSvg(svg);
+
+  if (!svg._roomBound) {
+    svg._roomBound = true;
+    const toSvgPt = (ev) => {
+      const rect = svg.getBoundingClientRect();
+      return {
+        x: Math.max(24, Math.min(616, ((ev.clientX - rect.left) / rect.width) * 640)),
+        y: Math.max(24, Math.min(216, ((ev.clientY - rect.top) / rect.height) * 240)),
+      };
+    };
+    svg.addEventListener("pointerdown", (ev) => {
+      const g = ev.target.closest("[data-node-id]");
+      if (!g) return;
+      _roomMapDrag = g.getAttribute("data-node-id");
+      svg.setPointerCapture(ev.pointerId);
+    });
+    svg.addEventListener("pointermove", (ev) => {
+      if (!_roomMapDrag) return;
+      const pt = toSvgPt(ev);
+      const node = _roomMapNodes.find(n => n.id === _roomMapDrag);
+      if (node) {
+        node.x = Math.round(pt.x);
+        node.y = Math.round(pt.y);
+        _drawRoomMapSvg(svg);
+      }
+    });
+    svg.addEventListener("pointerup", () => {
+      if (!_roomMapDrag) return;
+      const pos = {};
+      _roomMapNodes.forEach(n => { pos[n.id] = { x: n.x, y: n.y }; });
+      _saveRoomPositions(pos);
+      _roomMapDrag = null;
+    });
+  }
+}
+
+function _drawRoomMapSvg(svg) {
+  const router = _roomMapNodes.find(n => n.isRouter);
+  const grid = `<rect x="12" y="12" width="616" height="216" rx="8" fill="none" stroke="#30363d" stroke-dasharray="6 4"/>`;
+  const links = router ? _roomMapNodes.filter(n => !n.isRouter).map(n => {
+    const color = n.status === "ONLINE" ? "#34d399" : "#6e7681";
+    const dx = n.x - router.x, dy = n.y - router.y;
+    const dist = Math.round(Math.hypot(dx, dy));
+    const mx = (n.x + router.x) / 2, my = (n.y + router.y) / 2;
+    return `<line x1="${router.x}" y1="${router.y}" x2="${n.x}" y2="${n.y}" stroke="${color}" stroke-opacity="0.55" stroke-width="1.5" stroke-dasharray="4 3"/>
+      <text x="${mx}" y="${my - 4}" fill="#8b949e" font-size="9" text-anchor="middle" font-family="monospace">${dist}px</text>`;
+  }).join("") : "";
+  const nodes = _roomMapNodes.map(n => {
+    const fill = n.isRouter ? "#3b82f6" : (n.status === "ONLINE" ? "#10b981" : "#6b7280");
+    const r = n.isRouter ? 13 : 11;
+    return `<g data-node-id="${escapeHtml(n.id)}" style="cursor:move;">
+      <circle cx="${n.x}" cy="${n.y}" r="${r}" fill="${fill}" fill-opacity="0.25" stroke="${fill}" stroke-width="2"/>
+      <circle cx="${n.x}" cy="${n.y}" r="3.5" fill="${fill}"/>
+      <text x="${n.x}" y="${n.y + r + 13}" fill="#e6edf3" font-size="10" text-anchor="middle" font-family="monospace">${escapeHtml(n.label)}</text>
+    </g>`;
+  }).join("");
+  svg.innerHTML = grid + links + nodes;
+}
+
+const _origRefreshHardwarePanel = window.refreshHardwarePanel;
+window.refreshHardwarePanel = async function() {
+  if (typeof _origRefreshHardwarePanel === "function") {
+    await _origRefreshHardwarePanel();
+  }
+  renderRoomMap();
+};
+
 function _formatSensorSample(sensorType, sample) {
   if (!sample) return "Waiting for sample...";
   const vals = sample.values || sample.data || sample;
