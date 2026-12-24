@@ -128,6 +128,16 @@ public class BridgeActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         activityAlive = true;
 
+        // If "Notification alerts only" mode is ON, skip all node services & prompts
+        if (AlertsNotifier.isAlertsOnly(this)) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                    && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIFICATIONS);
+            }
+            new AlertsOnlyUI(this).show();
+            return;
+        }
+
         termuxRecoveryManager = new TermuxRecoveryManager(this);
         tailscaleRecoveryManager = new TailscaleRecoveryManager(this);
         activitySensorManager = new SensorBridgeManager(this);
@@ -156,6 +166,31 @@ public class BridgeActivity extends AppCompatActivity {
         subtitle.setTextSize(13f);
         subtitle.setPadding(0, 0, 0, 16);
         root.addView(subtitle);
+
+        // Mode toggle: Notification alerts only (turns off node services & prompts)
+        LinearLayout modeRow = new LinearLayout(this);
+        modeRow.setOrientation(LinearLayout.HORIZONTAL);
+        modeRow.setBackgroundColor(Color.parseColor("#161b22"));
+        modeRow.setPadding(20, 14, 20, 14);
+        TextView modeLbl = new TextView(this);
+        modeLbl.setText("Notification alerts only");
+        modeLbl.setTextColor(Color.parseColor("#e6edf3"));
+        modeLbl.setTextSize(13f);
+        modeRow.addView(modeLbl, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        android.widget.Switch modeSwitch = new android.widget.Switch(this);
+        modeSwitch.setChecked(false);
+        modeSwitch.setOnCheckedChangeListener((btn, checked) -> {
+            if (checked) {
+                AlertsNotifier.setAlertsOnly(BridgeActivity.this, true);
+                stopService(new Intent(BridgeActivity.this, BridgeService.class));
+                TailscaleAccessibilityService.disableIfRunning();
+                recreate();
+            }
+        });
+        modeRow.addView(modeSwitch);
+        LinearLayout.LayoutParams modeLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        modeLp.bottomMargin = 16;
+        root.addView(modeRow, modeLp);
 
         // Overall Status Card
         LinearLayout statusCard = new LinearLayout(this);

@@ -30,6 +30,12 @@ public class BootReceiver extends BroadcastReceiver {
                 || "android.intent.action.QUICKBOOT_POWERON".equals(action)
                 || "com.htc.intent.action.QUICKBOOT_POWERON".equals(action)) {
 
+            if (AlertsNotifier.isAlertsOnly(context)) {
+                Log.i(TAG, "Alerts-Only mode enabled: skipping BridgeService, scheduling 15-min alert job.");
+                AlertsNotifier.schedulePeriodicJob(context);
+                return;
+            }
+
             SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
             boolean enabled = prefs.getBoolean(KEY_BOOT_RECOVERY_ENABLED, true);
             if (!enabled) {

@@ -559,11 +559,29 @@ class NodeAPIHandler(StorageMixin, HardwareMixin, GatewayMixin, BaseHTTPRequestH
         if not token:
             token = self.headers.get("X-Auth-Token", "").strip()
 
-        # Cloudflare Access authentication verification
-        cf_email = self.headers.get("Cf-Access-Authenticated-User-Email")
-        is_proxied_public = bool(self.headers.get("Cf-Ray") or self.headers.get("Cf-Connecting-Ip"))
-        if cf_email and is_proxied_public:
-            return True
+        # Strict Cloudflare Access authentication verification:
+        # NEVER trust Cf-Access-Authenticated-User-Email alone.
+        # If ANY Cloudflare or forged email header is present, require a verified RS256 JWT.
+        cf_jwt = (self.headers.get("Cf-Access-Jwt-Assertion") or "").strip()
+        cf_email = (self.headers.get("Cf-Access-Authenticated-User-Email") or "").strip()
+        is_proxied_public = bool(
+            self.headers.get("Cf-Ray")
+            or self.headers.get("CF-Connecting-IP")
+            or self.headers.get("Cf-Connecting-Ip")
+            or cf_email
+            or cf_jwt
+        )
+        if is_proxied_public:
+            if cf_jwt:
+                try:
+                    from config.warnings_engine import verify_cf_access_jwt
+                    ok_jwt, _claims, _reason = verify_cf_access_jwt(cf_jwt)
+                    if ok_jwt:
+                        return True
+                except Exception:
+                    pass
+            # Also allow valid explicit node-to-node Bearer token even if proxied headers exist
+            # (falls through to token check below, then denies if missing/invalid).
 
         # If token matches configured auth token, registered controller token, or cluster enrollment token
         enrollment_file = SECRETS_DIR / "enrollment.token"
@@ -581,7 +599,7 @@ class NodeAPIHandler(StorageMixin, HardwareMixin, GatewayMixin, BaseHTTPRequestH
         ):
             return True
 
-        # If proxied through public tunnel, deny without valid CF auth or token
+        # If any Cloudflare/forged header was present without a verified JWT or valid node token, ALWAYS deny
         if is_proxied_public:
             return False
 
@@ -626,8 +644,7 @@ class NodeAPIHandler(StorageMixin, HardwareMixin, GatewayMixin, BaseHTTPRequestH
         if path == "/api/mobile/alerts":
             from config.warnings_engine import verify_cf_access_jwt, record_login_activity, get_alerts_payload
             jwt_hdr = (self.headers.get("Cf-Access-Jwt-Assertion") or "").strip()
-            is_cf_proxied = bool(self.headers.get("CF-Connecting-IP") or self.headers.get("Cf-Ray") or jwt_hdr)
-            if is_cf_proxied:
+            if jwt_hdr:
                 ok, claims, reason = verify_cf_access_jwt(jwt_hdr)
                 if not ok:
                     self.send_json(401, {"error": f"Cloudflare Access JWT rejected: {reason}", "auth_required": True})
@@ -636,10 +653,10 @@ class NodeAPIHandler(StorageMixin, HardwareMixin, GatewayMixin, BaseHTTPRequestH
                 ip = (self.headers.get("CF-Connecting-IP") or self.client_address[0] or "").strip()
                 country = (self.headers.get("CF-IPCountry") or "").strip()
                 ua = (self.headers.get("User-Agent") or "").strip()
-                src = "app" if "PSAlerts" in ua else "dashboard"
+                src = "app" if ("Alerts" in ua or "Bridge" in ua) else "dashboard"
                 record_login_activity(email=email, ip=ip, country=country, user_agent=ua, source=src)
-            elif not self.check_auth():
-                self.send_json(401, {"error": "Unauthorized: Owner authentication required"})
+            elif not self.check_auth(require_explicit=True):
+                self.send_json(401, {"error": "Unauthorized: verified Cloudflare Access JWT or node token required", "auth_required": True})
                 return
             self.send_json(200, get_alerts_payload())
             return
@@ -1054,14 +1071,13 @@ document.getElementById('cmd-box').textContent = code
         if path in ("/api/warnings/ack", "/api/logins/trust", "/api/alerts/test"):
             from config.warnings_engine import verify_cf_access_jwt, acknowledge_warning, mark_device_trusted, upsert_warning, resolve_warning
             jwt_hdr = (self.headers.get("Cf-Access-Jwt-Assertion") or "").strip()
-            is_cf_proxied = bool(self.headers.get("CF-Connecting-IP") or self.headers.get("Cf-Ray") or jwt_hdr)
-            if is_cf_proxied:
+            if jwt_hdr:
                 ok, _claims, reason = verify_cf_access_jwt(jwt_hdr)
                 if not ok:
                     self.send_json(401, {"error": f"Cloudflare Access JWT rejected: {reason}", "auth_required": True})
                     return
-            elif not self.check_auth():
-                self.send_json(401, {"error": "Unauthorized: Owner authentication required"})
+            elif not self.check_auth(require_explicit=True):
+                self.send_json(401, {"error": "Unauthorized: verified Cloudflare Access JWT or node token required", "auth_required": True})
                 return
             body = self.read_json_body() or {}
             if path == "/api/warnings/ack":

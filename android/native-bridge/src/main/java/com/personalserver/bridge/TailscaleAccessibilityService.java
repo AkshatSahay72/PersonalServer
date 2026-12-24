@@ -36,6 +36,19 @@ public class TailscaleAccessibilityService extends AccessibilityService {
         return activeInstance != null;
     }
 
+    /** Calls disableSelf() when switching into Alerts Only mode. */
+    public static void disableIfRunning() {
+        TailscaleAccessibilityService inst = activeInstance;
+        if (inst != null) {
+            try {
+                inst.disableSelf();
+                Log.i(TAG, "Called disableSelf() due to Alerts-Only mode");
+            } catch (Exception e) {
+                Log.w(TAG, "disableSelf() failed: " + e.getMessage());
+            }
+        }
+    }
+
     public static void requestAutoToggle() {
         reconnectActive = true;
         reconnectRequestedAt = System.currentTimeMillis();
@@ -91,6 +104,11 @@ public class TailscaleAccessibilityService extends AccessibilityService {
     @Override
     protected void onServiceConnected() {
         super.onServiceConnected();
+        if (AlertsNotifier.isAlertsOnly(this)) {
+            Log.i(TAG, "Alerts-Only mode active; disabling accessibility service immediately.");
+            disableSelf();
+            return;
+        }
         activeInstance = this;
         try {
             AccessibilityServiceInfo info = getServiceInfo();

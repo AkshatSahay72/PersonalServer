@@ -3,6 +3,9 @@ package com.personalserver.bridge;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.app.job.JobInfo;
+import android.app.job.JobScheduler;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -18,23 +21,35 @@ import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.text.SimpleDateFormat;
+import java.util.Date;
 import java.util.HashSet;
 import java.util.Locale;
 import java.util.Set;
 
 /**
- * Lightweight alert poller living inside the existing Native Bridge app.
- * Uses only existing INTERNET & POST_NOTIFICATIONS permissions.
- * Notifies once per new active warning and once when resolved.
+ * Shared alert poller & Alerts-Only mode state inside the existing Native Bridge app.
+ * Polls https://server.akshatsahay.in/api/mobile/alerts via built-in JobScheduler
+ * (zero new Gradle dependencies, survives reboot, independent of RecoveryCoordinator).
  */
 public class AlertsNotifier {
     private static final String TAG = "AlertsNotifier";
+    public static final String ALERTS_URL = "https://server.akshatsahay.in/api/mobile/alerts";
     private static final String CHANNEL_ID = "PersonalServer_Alerts_Channel";
+    public static final String MODE_PREFS = "PersonalServer_Mode";
+    public static final String KEY_ALERTS_ONLY = "alerts_only";
+
     private static final String PREFS_NAME = "PersonalServer_AlertsNotifier";
+    private static final String KEY_COOKIE = "cf_cookie";
     private static final String KEY_SEEN = "seen_active_keys";
+    private static final String KEY_LAST_CHECK = "last_check_str";
+    private static final String KEY_LAST_ERROR = "last_error";
+    private static final String KEY_LAST_PAYLOAD = "last_payload_json";
+    private static final String KEY_FAIL_STREAK = "fail_streak";
+    private static final String KEY_AUTH_NOTIFIED = "auth_expired_notified";
     private static final String KEY_LAST_POLL_MS = "last_poll_ms";
+    private static final int JOB_ID = 9871;
     private static final long POLL_INTERVAL_MS = 15L * 60L * 1000L; // 15 minutes
-    private static final String LOCAL_ALERTS_URL = "http://127.0.0.1:8080/api/mobile/alerts";
 
     private final Context context;
     private final SharedPreferences prefs;
@@ -43,6 +58,52 @@ public class AlertsNotifier {
         this.context = context.getApplicationContext();
         this.prefs = this.context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
     }
+
+    public static boolean isAlertsOnly(Context context) {
+        return context.getSharedPreferences(MODE_PREFS, Context.MODE_PRIVATE).getBoolean(KEY_ALERTS_ONLY, false);
+    }
+
+    public static void setAlertsOnly(Context context, boolean enabled) {
+        context.getSharedPreferences(MODE_PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_ALERTS_ONLY, enabled).apply();
+        if (enabled) {
+            schedulePeriodicJob(context);
+        }
+    }
+
+    public static void schedulePeriodicJob(Context context) {
+        try {
+            JobScheduler js = (JobScheduler) context.getSystemService(Context.JOB_SCHEDULER_SERVICE);
+            if (js == null) return;
+            ComponentName cn = new ComponentName(context, AlertsJobService.class);
+            JobInfo info = new JobInfo.Builder(JOB_ID, cn)
+                    .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                    .setPeriodic(POLL_INTERVAL_MS)
+                    .setPersisted(true)
+                    .build();
+            js.schedule(info);
+            Log.i(TAG, "Scheduled AlertsJobService (15 min, persisted across reboot)");
+        } catch (Exception e) {
+            Log.w(TAG, "Failed scheduling AlertsJobService: " + e.getMessage());
+        }
+    }
+
+    public static void cancelPeriodicJob(Context context) {
+        try {
+            JobScheduler js = (JobScheduler) context.getSystemService(Context.JOB_SCHEDULER_SERVICE);
+            if (js != null) js.cancel(JOB_ID);
+        } catch (Exception ignored) {}
+    }
+
+    public String getCookie() { return prefs.getString(KEY_COOKIE, ""); }
+    public void setCookie(String cookie) {
+        prefs.edit().putString(KEY_COOKIE, cookie == null ? "" : cookie).putBoolean(KEY_AUTH_NOTIFIED, false).apply();
+    }
+    public void clearSession() {
+        prefs.edit().remove(KEY_COOKIE).remove(KEY_LAST_PAYLOAD).putBoolean(KEY_AUTH_NOTIFIED, false).apply();
+    }
+    public String getLastCheck() { return prefs.getString(KEY_LAST_CHECK, ""); }
+    public String getLastError() { return prefs.getString(KEY_LAST_ERROR, ""); }
+    public String getLastPayload() { return prefs.getString(KEY_LAST_PAYLOAD, ""); }
 
     public void maybePoll(long nowMs) {
         long last = prefs.getLong(KEY_LAST_POLL_MS, 0L);
@@ -53,25 +114,44 @@ public class AlertsNotifier {
         pollOnce();
     }
 
-    public void pollOnce() {
+    public String pollOnce() {
+        String cookie = getCookie();
+        String nowStr = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date());
+        if (cookie == null || cookie.isEmpty()) {
+            prefs.edit().putString(KEY_LAST_ERROR, "Sign-in required").apply();
+            return "auth_required";
+        }
         HttpURLConnection conn = null;
         try {
-            URL url = new URL(LOCAL_ALERTS_URL);
+            URL url = new URL(ALERTS_URL);
             conn = (HttpURLConnection) url.openConnection();
-            conn.setConnectTimeout(5000);
-            conn.setReadTimeout(5000);
-            conn.setRequestProperty("User-Agent", "PersonalServer-Bridge/1.1 AlertsNotifier");
+            conn.setInstanceFollowRedirects(false);
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(10000);
+            conn.setRequestProperty("Cookie", cookie);
+            conn.setRequestProperty("User-Agent", "PersonalServer-Bridge/1.1 AlertsOnly");
             int code = conn.getResponseCode();
-            if (code < 200 || code >= 300) {
-                return;
+
+            if (code == 302 || code == 303 || code == 401 || code == 403) {
+                prefs.edit().putString(KEY_LAST_CHECK, nowStr).putString(KEY_LAST_ERROR, "Session expired — please sign in again.").apply();
+                if (!prefs.getBoolean(KEY_AUTH_NOTIFIED, false)) {
+                    notifyUser(1001, "PersonalServer: Sign-in expired", "Open the app to sign in again via Cloudflare Access.");
+                    prefs.edit().putBoolean(KEY_AUTH_NOTIFIED, true).apply();
+                }
+                return "auth_expired";
             }
+            if (code < 200 || code >= 300) {
+                throw new Exception("HTTP " + code);
+            }
+
             BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream()));
             StringBuilder sb = new StringBuilder();
             String line;
             while ((line = br.readLine()) != null) sb.append(line);
             br.close();
 
-            JSONObject obj = new JSONObject(sb.toString());
+            String jsonText = sb.toString();
+            JSONObject obj = new JSONObject(jsonText);
             JSONArray warnings = obj.optJSONArray("warnings");
             Set<String> oldActive = new HashSet<>(prefs.getStringSet(KEY_SEEN, new HashSet<>()));
             Set<String> newActive = new HashSet<>();
@@ -96,9 +176,27 @@ public class AlertsNotifier {
                     notifyUser(prev.hashCode() + 7, "[RESOLVED] PersonalServer", "Cleared: " + prev);
                 }
             }
-            prefs.edit().putStringSet(KEY_SEEN, newActive).apply();
+            prefs.edit()
+                    .putStringSet(KEY_SEEN, newActive)
+                    .putString(KEY_LAST_PAYLOAD, jsonText)
+                    .putString(KEY_LAST_CHECK, nowStr)
+                    .putString(KEY_LAST_ERROR, "")
+                    .putInt(KEY_FAIL_STREAK, 0)
+                    .putBoolean(KEY_AUTH_NOTIFIED, false)
+                    .apply();
+            return "ok";
         } catch (Exception e) {
-            Log.d(TAG, "Alerts poll skipped: " + e.getMessage());
+            int streak = prefs.getInt(KEY_FAIL_STREAK, 0) + 1;
+            prefs.edit()
+                    .putInt(KEY_FAIL_STREAK, streak)
+                    .putString(KEY_LAST_CHECK, nowStr)
+                    .putString(KEY_LAST_ERROR, "Unreachable: " + e.getMessage())
+                    .apply();
+            if (streak == 2) {
+                notifyUser(1002, "PersonalServer: Unreachable", "Could not reach server.akshatsahay.in twice in a row.");
+            }
+            Log.d(TAG, "Alerts poll failed: " + e.getMessage());
+            return "error";
         } finally {
             if (conn != null) conn.disconnect();
         }
