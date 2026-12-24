@@ -213,6 +213,7 @@ def get_cluster_storage_nodes():
                     "name": nname,
                     "role": n.get("role", "compute"),
                     "status": n.get("status", "UNKNOWN"),
+                    "last_seen": n.get("last_seen") or n.get("last_heartbeat", {}).get("timestamp") or "",
                     "is_local": is_local,
                     "storage_supported": storage_supported,
                     "storage": storage_obj
@@ -472,7 +473,9 @@ def resolve_safe_storage_path(relative_path_str: str) -> Path:
 
 RESERVED_STORAGE_ROUTES = {
     "nodes", "list", "download", "usage", "share", "shares",
-    "s", "mkdir", "upload", "rename", "preview"
+    "s", "mkdir", "upload", "rename", "preview", "preview-doc",
+    "recent", "large", "pins", "shortcuts", "trash", "replicas",
+    "apps", "bulk", "replication"
 }
 
 
@@ -619,6 +622,31 @@ class NodeAPIHandler(StorageMixin, HardwareMixin, GatewayMixin, BaseHTTPRequestH
         if match_custom_domain_route(self.headers.get("Host", ""), path)[0] is not None:
             self.proxy_to_router("GET", self.path)
             return
+
+        if path == "/manifest.json":
+            manifest_file = STATIC_DIR / "manifest.json"
+            if manifest_file.exists():
+                content = manifest_file.read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/manifest+json; charset=utf-8")
+                self.send_header("Content-Length", str(len(content)))
+                self.send_header("Cache-Control", "no-cache")
+                self.end_headers()
+                self.wfile.write(content)
+                return
+
+        if path == "/sw.js":
+            sw_file = STATIC_DIR / "sw.js"
+            if sw_file.exists():
+                content = sw_file.read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/javascript; charset=utf-8")
+                self.send_header("Content-Length", str(len(content)))
+                self.send_header("Service-Worker-Allowed", "/")
+                self.send_header("Cache-Control", "no-cache")
+                self.end_headers()
+                self.wfile.write(content)
+                return
 
         # 1. UI Root
         if path == "/":

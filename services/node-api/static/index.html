@@ -3,8 +3,11 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#0d1117">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <link rel="manifest" href="/manifest.json">
   <title>PersonalServer - Server Console</title>
-  <link rel="stylesheet" href="/static/style.css?v=1.8.0">
+  <link rel="stylesheet" href="/static/style.css?v=1.9.0">
 </head>
 <body>
   <div class="app-layout">
@@ -703,6 +706,7 @@
           <!-- Unified Single-Row Top Toolbar -->
           <div class="explorer-toolbar">
             <div class="explorer-nav-group-left">
+              <button type="button" id="storage-drawer-btn" class="explorer-icon-btn storage-mobile-only" title="Storage menu" aria-label="Open storage navigation" onclick="toggleStorageDrawer()">☰</button>
               <div class="explorer-nav-buttons">
                 <button id="storage-back-btn" class="explorer-icon-btn" title="Back" disabled>←</button>
                 <button id="storage-forward-btn" class="explorer-icon-btn" title="Forward" disabled>→</button>
@@ -741,32 +745,66 @@
             </div>
           </div>
 
+          <!-- Bulk Selection Bar (shown when items are multi-selected) -->
+          <div id="storage-bulk-bar" class="storage-bulk-bar" style="display:none">
+            <span id="storage-bulk-count" class="mono">0 selected</span>
+            <div class="storage-bulk-actions">
+              <button type="button" class="btn btn-sm" onclick="bulkPinSelected(true)">Pin</button>
+              <button type="button" class="btn btn-sm btn-danger" onclick="bulkDeleteSelected()">Delete</button>
+              <button type="button" class="btn btn-sm" onclick="clearStorageSelection()">Cancel</button>
+            </div>
+          </div>
+
+          <!-- Mobile Drawer Backdrop -->
+          <div id="storage-drawer-backdrop" class="storage-drawer-backdrop" onclick="closeStorageDrawer()"></div>
+
           <!-- Two-Column Explorer Body -->
           <div class="explorer-body">
             
             <!-- Left Sidebar: Quick Access Navigation -->
-            <aside class="explorer-sidebar">
+            <aside class="explorer-sidebar" id="storage-sidebar">
+              <div class="storage-sidebar-mobile-head storage-mobile-only">
+                <span class="mono" style="font-weight:600;">Storage Menu</span>
+                <button type="button" class="explorer-icon-btn" onclick="closeStorageDrawer()" aria-label="Close">✕</button>
+              </div>
               <div class="explorer-section-title">QUICK ACCESS</div>
-              <nav class="explorer-shortcuts">
-                <a href="javascript:void(0)" class="explorer-shortcut active" data-nav-path="" onclick="navigateToShortcut('')">
+              <nav class="explorer-shortcuts" id="storage-quick-access-nav">
+                <a href="javascript:void(0)" class="explorer-shortcut active" data-qa="home" data-nav-path="" onclick="openQuickAccess('home')">
                   <span class="shortcut-glyph mono">⌂</span>
                   <span>Home</span>
                 </a>
-                <a href="javascript:void(0)" class="explorer-shortcut" data-nav-path="Documents" onclick="navigateToShortcut('Documents')">
+                <a href="javascript:void(0)" class="explorer-shortcut" data-qa="recent" onclick="openQuickAccess('recent')">
+                  <span class="shortcut-glyph mono">◷</span>
+                  <span>Recent</span>
+                </a>
+                <a href="javascript:void(0)" class="explorer-shortcut" data-qa="pinned" onclick="openQuickAccess('pinned')">
+                  <span class="shortcut-glyph mono">★</span>
+                  <span>Pinned</span>
+                </a>
+                <a href="javascript:void(0)" class="explorer-shortcut" data-qa="shares" onclick="openQuickAccess('shares')">
+                  <span class="shortcut-glyph mono">⇄</span>
+                  <span>Shared links</span>
+                </a>
+                <a href="javascript:void(0)" class="explorer-shortcut" data-qa="large" onclick="openQuickAccess('large')">
+                  <span class="shortcut-glyph mono">▲</span>
+                  <span>Large files</span>
+                </a>
+                <a href="javascript:void(0)" class="explorer-shortcut" data-qa="trash" onclick="openQuickAccess('trash')">
+                  <span class="shortcut-glyph mono">⌫</span>
+                  <span>Trash</span>
+                </a>
+                <a href="javascript:void(0)" class="explorer-shortcut" data-qa="apps" onclick="openQuickAccess('apps')">
                   <span class="shortcut-glyph mono">▣</span>
-                  <span>Documents</span>
+                  <span>App Storage</span>
                 </a>
-                <a href="javascript:void(0)" class="explorer-shortcut" data-nav-path="Downloads" onclick="navigateToShortcut('Downloads')">
-                  <span class="shortcut-glyph mono">↓</span>
-                  <span>Downloads</span>
-                </a>
-                <a href="javascript:void(0)" class="explorer-shortcut" data-nav-path="Projects" onclick="navigateToShortcut('Projects')">
-                  <span class="shortcut-glyph mono">□</span>
-                  <span>Projects</span>
+                <div id="storage-custom-shortcuts"></div>
+                <a href="javascript:void(0)" class="explorer-shortcut explorer-add-shortcut" onclick="promptAddShortcut()">
+                  <span class="shortcut-glyph mono">+</span>
+                  <span>Add shortcut</span>
                 </a>
               </nav>
 
-              <div class="explorer-section-title" style="margin-top: 14px;">LOCATION</div>
+              <div class="explorer-section-title" style="margin-top: 14px;">NODES</div>
               <div class="explorer-node-tree mono" id="explorer-node-list">
                 <!-- Dynamically populated -->
               </div>
@@ -774,7 +812,11 @@
 
             <!-- Right Area: Details View File Browser & Dropzone -->
             <main class="explorer-main storage-dropzone" id="storage-dropzone">
-              <div class="table-container explorer-table-container">
+              <!-- Mobile Start Screen ("This PC" style) -->
+              <div id="storage-mobile-start" class="storage-mobile-start" style="display:none"></div>
+              <!-- Alternate Quick Access Panel (Recent, Pinned, Shares, Large, Trash, App Storage) -->
+              <div id="storage-qa-panel" class="storage-qa-panel" style="display:none"></div>
+              <div class="table-container explorer-table-container" id="storage-table-wrap">
                 <table class="data-table explorer-table">
                   <thead>
                     <tr>
@@ -791,6 +833,13 @@
                 </table>
               </div>
             </main>
+          </div>
+
+          <!-- Mobile Bottom Command Bar -->
+          <div class="storage-mobile-bottom-bar storage-mobile-only" id="storage-mobile-bottom-bar">
+            <button type="button" class="btn btn-sm" onclick="handleCreateFolder()">+ Folder</button>
+            <button type="button" class="btn btn-sm btn-primary" onclick="document.getElementById('file-upload-input')?.click()">↑ Upload</button>
+            <button type="button" class="btn btn-sm" onclick="document.getElementById('folder-upload-input')?.click()">↑ Folder</button>
           </div>
 
           <!-- Explorer Status Bar Footer -->
@@ -2073,9 +2122,10 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=1.8.1"></script>
+  <script src="/static/app.js?v=1.9.0"></script>
   <script src="/static/js/jobs.js?v=1.8.1"></script>
-  <script src="/static/js/storage.js?v=1.8.1"></script>
+  <script src="/static/js/storage.js?v=1.9.0"></script>
+  <script src="/static/js/storage_v2.js?v=1.0.0"></script>
   <script src="/static/js/domains.js?v=1.8.1"></script>
   <script src="/static/js/maintenance.js?v=1.8.1"></script>
   <script src="/static/js/live_call.js?v=1.8.1"></script>

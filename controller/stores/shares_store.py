@@ -66,9 +66,23 @@ def get_share_by_id(share_id: str, paths: Optional[Any] = None) -> Optional[Dict
     return db.get("shares", {}).get(share_id)
 
 
+def _is_share_expired(share: Dict[str, Any]) -> bool:
+    exp = (share.get("expires_at") or "").strip()
+    if not exp:
+        return False
+    try:
+        from datetime import datetime, timezone
+        parsed = datetime.fromisoformat(exp.replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return datetime.now(timezone.utc) >= parsed
+    except Exception:
+        return False
+
+
 def find_active_share(node_id: str, rel_path: str, paths: Optional[Any] = None) -> Optional[Dict[str, Any]]:
     """
-    Finds the active (non-revoked) share record for a given node and relative file path.
+    Finds the active (non-revoked, non-expired) share record for a given node and relative file path.
     Matches exact canonical path, with case-normalized fallback for cross-platform tolerance.
     """
     if not rel_path:
@@ -80,12 +94,55 @@ def find_active_share(node_id: str, rel_path: str, paths: Optional[Any] = None) 
 
     db = load_shares_db(paths)
     for share in db.get("shares", {}).values():
-        if not share.get("revoked", False):
+        if not share.get("revoked", False) and not _is_share_expired(share):
             s_node = (share.get("node_id") or "").strip()
             s_path = (share.get("path") or "").replace("\\", "/").strip("/")
             if (s_path == clean_path or s_path.lower() == clean_path.lower()) and (not target_node or not s_node or s_node == target_node):
                 return share
     return None
+
+
+def list_active_shares(paths: Optional[Any] = None) -> list:
+    """Returns all non-revoked shares with computed expired flag."""
+    db = load_shares_db(paths)
+    out = []
+    for share in db.get("shares", {}).values():
+        if share.get("revoked", False):
+            continue
+        item = dict(share)
+        item.pop("pin_salt", None)
+        item.pop("pin_hash", None)
+        item["expired"] = _is_share_expired(share)
+        out.append(item)
+    out.sort(key=lambda s: s.get("created_at") or "", reverse=True)
+    return out
+
+
+def set_share_expiry(share_id_or_path: str, expires_at: str = "", node_id: Optional[str] = None, paths: Optional[Any] = None) -> Optional[Dict[str, Any]]:
+    """Sets or clears expires_at (ISO-8601 UTC string) on an active share."""
+    clean_exp = (expires_at or "").strip()
+    with DB_LOCK:
+        db = load_shares_db(paths)
+        shares = db.get("shares", {})
+        target = shares.get(share_id_or_path)
+        if not target:
+            clean_path = (share_id_or_path or "").replace("\\", "/").strip("/")
+            target_node = (node_id or "").strip()
+            for s in shares.values():
+                if not s.get("revoked", False):
+                    s_path = (s.get("path") or "").replace("\\", "/").strip("/")
+                    s_node = (s.get("node_id") or "").strip()
+                    if s_path == clean_path and (not target_node or not s_node or s_node == target_node):
+                        target = s
+                        break
+        if not target or target.get("revoked", False):
+            return None
+        target["expires_at"] = clean_exp
+    save_shares_db(db, paths)
+    out = dict(target)
+    out.pop("pin_salt", None)
+    out.pop("pin_hash", None)
+    return out
 
 
 def hash_share_pin(pin: str, salt_hex: Optional[str] = None) -> Tuple[str, str]:

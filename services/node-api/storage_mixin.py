@@ -32,10 +32,25 @@ from controller.stores.shares_store import (
     get_share_by_id,
     find_active_share,
     find_active_folder_share_for_path,
+    list_active_shares,
+    set_share_expiry,
     create_share,
     update_share_options,
     verify_share_pin,
     revoke_share,
+)
+from storage_features import (
+    load_storage_meta,
+    save_storage_meta,
+    move_to_trash,
+    list_trash,
+    restore_from_trash,
+    purge_from_trash,
+    list_recent_files,
+    list_large_files,
+    collect_app_storage,
+    invalidate_app_storage_cache,
+    is_safe_app_browse_path,
 )
 
 
@@ -882,6 +897,188 @@ class StorageMixin:
             self.send_json(200, get_cluster_storage_nodes())
             return True
 
+        # 4b. Storage Subsystem: GET /storage/recent
+        if path == "/storage/recent":
+            if not self.check_auth():
+                self.send_json(401, {"error": "Unauthorized"})
+                return True
+            target_node = query.get("node", [""])[0]
+            is_local, remote_endpoint = self._app().resolve_target_node_endpoint(target_node)
+            if self.handle_remote_node_status(remote_endpoint, target_node):
+                return True
+            if not is_local and remote_endpoint:
+                self.proxy_to_remote_storage(remote_endpoint, "GET", "/storage/recent", query)
+                return True
+            ensure_storage_root()
+            limit = int(query.get("limit", ["50"])[0] or 50)
+            cfg = self._app().load_config()
+            local_nid = cfg.get("NODE_ID", cfg.get("node_id", ""))
+            items = list_recent_files(STORAGE_ROOT, limit=limit, node_id=local_nid)
+            self.send_json(200, {"items": items, "count": len(items)})
+            return True
+
+        # 4c. Storage Subsystem: GET /storage/large
+        if path == "/storage/large":
+            if not self.check_auth():
+                self.send_json(401, {"error": "Unauthorized"})
+                return True
+            target_node = query.get("node", [""])[0]
+            is_local, remote_endpoint = self._app().resolve_target_node_endpoint(target_node)
+            if self.handle_remote_node_status(remote_endpoint, target_node):
+                return True
+            if not is_local and remote_endpoint:
+                self.proxy_to_remote_storage(remote_endpoint, "GET", "/storage/large", query)
+                return True
+            ensure_storage_root()
+            limit = int(query.get("limit", ["50"])[0] or 50)
+            min_bytes = int(query.get("min_bytes", ["0"])[0] or 0)
+            cfg = self._app().load_config()
+            local_nid = cfg.get("NODE_ID", cfg.get("node_id", ""))
+            items = list_large_files(STORAGE_ROOT, min_bytes=min_bytes, limit=limit, node_id=local_nid)
+            self.send_json(200, {"items": items, "count": len(items)})
+            return True
+
+        # 4d. Storage Subsystem: GET /storage/pins
+        if path == "/storage/pins":
+            if not self.check_auth():
+                self.send_json(401, {"error": "Unauthorized"})
+                return True
+            ensure_storage_root()
+            meta = load_storage_meta(STORAGE_ROOT)
+            pins = meta.get("pins", [])
+            self.send_json(200, {"pins": pins, "count": len(pins)})
+            return True
+
+        # 4e. Storage Subsystem: GET /storage/shortcuts
+        if path == "/storage/shortcuts":
+            if not self.check_auth():
+                self.send_json(401, {"error": "Unauthorized"})
+                return True
+            ensure_storage_root()
+            meta = load_storage_meta(STORAGE_ROOT)
+            shortcuts = meta.get("shortcuts", [])
+            self.send_json(200, {"shortcuts": shortcuts, "count": len(shortcuts)})
+            return True
+
+        # 4f. Storage Subsystem: GET /storage/shares (list all active shares)
+        if path == "/storage/shares":
+            if not self.check_auth():
+                self.send_json(401, {"error": "Unauthorized"})
+                return True
+            shares = list_active_shares()
+            self.send_json(200, {"shares": shares, "count": len(shares)})
+            return True
+
+        # 4g. Storage Subsystem: GET /storage/trash
+        if path == "/storage/trash":
+            if not self.check_auth():
+                self.send_json(401, {"error": "Unauthorized"})
+                return True
+            target_node = query.get("node", [""])[0]
+            is_local, remote_endpoint = self._app().resolve_target_node_endpoint(target_node)
+            if self.handle_remote_node_status(remote_endpoint, target_node):
+                return True
+            if not is_local and remote_endpoint:
+                self.proxy_to_remote_storage(remote_endpoint, "GET", "/storage/trash", query)
+                return True
+            ensure_storage_root()
+            items = list_trash(STORAGE_ROOT)
+            self.send_json(200, {"items": items, "count": len(items)})
+            return True
+
+        # 4h. Storage Subsystem: GET /storage/replicas
+        if path == "/storage/replicas":
+            if not self.check_auth():
+                self.send_json(401, {"error": "Unauthorized"})
+                return True
+            req_path = query.get("path", [""])[0].replace("\\", "/").strip("/")
+            ensure_storage_root()
+            meta = load_storage_meta(STORAGE_ROOT)
+            replicated = meta.get("replicated", [])
+            cfg = self._app().load_config()
+            local_nid = cfg.get("NODE_ID", cfg.get("node_id", ""))
+            local_name = cfg.get("NODE_NAME", cfg.get("name", local_nid))
+            if not req_path:
+                self.send_json(200, {"replicated": replicated, "count": len(replicated)})
+                return True
+            holders = []
+            try:
+                cand = resolve_safe_storage_path(req_path)
+                if cand.exists():
+                    holders.append({"node_id": local_nid, "name": local_name, "local": True})
+            except ValueError:
+                pass
+            for rep in replicated:
+                rp = (rep.get("path") or "").replace("\\", "/").strip("/")
+                if rp and (req_path == rp or req_path.startswith(rp + "/")):
+                    tgt = rep.get("target_node")
+                    if tgt and not any(h["node_id"] == tgt for h in holders):
+                        holders.append({"node_id": tgt, "name": rep.get("target_node_name") or tgt, "local": False, "replicated": True})
+            self.send_json(200, {"path": req_path, "holders": holders, "replicated": any(req_path == (r.get("path") or "").strip("/") or req_path.startswith((r.get("path") or "").strip("/") + "/") for r in replicated)})
+            return True
+
+        # 4i. Storage Subsystem: GET /storage/apps (App Storage manifest, cached 120s)
+        if path == "/storage/apps":
+            if not self.check_auth():
+                self.send_json(401, {"error": "Unauthorized"})
+                return True
+            target_node = query.get("node", [""])[0]
+            is_local, remote_endpoint = self._app().resolve_target_node_endpoint(target_node)
+            if self.handle_remote_node_status(remote_endpoint, target_node):
+                return True
+            if not is_local and remote_endpoint:
+                self.proxy_to_remote_storage(remote_endpoint, "GET", "/storage/apps", query)
+                return True
+            force = query.get("refresh", ["0"])[0] in ("1", "true")
+            cfg = self._app().load_config()
+            local_nid = cfg.get("NODE_ID", cfg.get("node_id", ""))
+            local_name = cfg.get("NODE_NAME", cfg.get("name", local_nid))
+            data = collect_app_storage(BASE_DIR, local_nid, local_name, force_refresh=force)
+            self.send_json(200, data)
+            return True
+
+        # 4j. Storage Subsystem: GET /storage/apps/browse (read-only app folder inspection)
+        if path == "/storage/apps/browse":
+            if not self.check_auth():
+                self.send_json(401, {"error": "Unauthorized"})
+                return True
+            target_node = query.get("node", [""])[0]
+            is_local, remote_endpoint = self._app().resolve_target_node_endpoint(target_node)
+            if self.handle_remote_node_status(remote_endpoint, target_node):
+                return True
+            if not is_local and remote_endpoint:
+                self.proxy_to_remote_storage(remote_endpoint, "GET", "/storage/apps/browse", query)
+                return True
+            raw_p = query.get("path", [""])[0]
+            safe_dir = is_safe_app_browse_path(BASE_DIR, raw_p)
+            if not safe_dir:
+                self.send_json(403, {"error": "Path is outside allowed app storage roots"})
+                return True
+            if not safe_dir.exists() or not safe_dir.is_dir():
+                self.send_json(404, {"error": "Directory not found"})
+                return True
+            items = []
+            try:
+                with os.scandir(safe_dir) as entries:
+                    for entry in entries:
+                        try:
+                            st = entry.stat(follow_symlinks=False)
+                            is_d = entry.is_dir(follow_symlinks=False)
+                            items.append({
+                                "name": entry.name,
+                                "is_dir": is_d,
+                                "size_bytes": 0 if is_d else st.st_size,
+                                "modified": st.st_mtime,
+                            })
+                        except OSError:
+                            continue
+            except OSError as e:
+                self.send_json(500, {"error": f"Unable to read app directory: {e}"})
+                return True
+            items.sort(key=lambda x: (not x["is_dir"], x["name"].lower()))
+            self.send_json(200, {"path": str(safe_dir), "read_only": True, "items": items, "count": len(items)})
+            return True
+
         # 5. Storage Subsystem: GET /storage/list or GET /storage
         if path in ("/storage", "/storage/", "/storage/list"):
             if not self.check_auth():
@@ -1574,6 +1771,217 @@ class StorageMixin:
             })
             return True
 
+        # Storage Subsystem: POST /storage/pins
+        if path == "/storage/pins":
+            if not self.check_auth():
+                self.send_json(401, {"error": "Unauthorized"})
+                return True
+            body = self.read_json_body() or {}
+            rel_path = (body.get("path") or "").replace("\\", "/").strip("/")
+            if not rel_path:
+                self.send_json(400, {"error": "Missing 'path'"})
+                return True
+            ensure_storage_root()
+            meta = load_storage_meta(STORAGE_ROOT)
+            pins = meta.setdefault("pins", [])
+            if not any(p.get("path") == rel_path and p.get("node_id", "") == (body.get("node_id") or "") for p in pins):
+                pins.insert(0, {
+                    "path": rel_path,
+                    "node_id": body.get("node_id") or "",
+                    "is_dir": bool(body.get("is_dir", False)),
+                    "label": body.get("label") or rel_path.split("/")[-1],
+                    "pinned_at": get_current_iso_timestamp(),
+                })
+                save_storage_meta(STORAGE_ROOT, meta)
+            self.send_json(200, {"status": "pinned", "pins": pins})
+            return True
+
+        # Storage Subsystem: POST /storage/shortcuts
+        if path == "/storage/shortcuts":
+            if not self.check_auth():
+                self.send_json(401, {"error": "Unauthorized"})
+                return True
+            body = self.read_json_body() or {}
+            rel_path = (body.get("path") or "").replace("\\", "/").strip("/")
+            label = (body.get("label") or "").strip() or (rel_path.split("/")[-1] if rel_path else "Shortcut")
+            ensure_storage_root()
+            meta = load_storage_meta(STORAGE_ROOT)
+            shortcuts = meta.setdefault("shortcuts", [])
+            sc = {
+                "id": f"sc_{secrets.token_hex(4)}",
+                "label": label,
+                "path": rel_path,
+                "node_id": body.get("node_id") or "",
+                "created_at": get_current_iso_timestamp(),
+            }
+            shortcuts.append(sc)
+            save_storage_meta(STORAGE_ROOT, meta)
+            self.send_json(201, {"status": "created", "shortcut": sc, "shortcuts": shortcuts})
+            return True
+
+        # Storage Subsystem: POST /storage/share/expiry
+        if path == "/storage/share/expiry":
+            if not self.check_auth():
+                self.send_json(401, {"error": "Unauthorized"})
+                return True
+            body = self.read_json_body() or {}
+            ident = body.get("share_id") or body.get("path") or ""
+            expires_at = body.get("expires_at") or ""
+            node_id = body.get("node") or body.get("node_id") or ""
+            if not ident:
+                self.send_json(400, {"error": "Missing 'share_id' or 'path'"})
+                return True
+            updated = set_share_expiry(ident, expires_at, node_id)
+            if not updated:
+                self.send_json(404, {"error": "Active share not found"})
+                return True
+            self.send_json(200, {"status": "updated", "share": updated})
+            return True
+
+        # Storage Subsystem: POST /storage/trash/restore
+        if path == "/storage/trash/restore":
+            if not self.check_auth():
+                self.send_json(401, {"error": "Unauthorized"})
+                return True
+            target_node = query.get("node", [""])[0]
+            body = self.read_json_body() or {}
+            trash_id = body.get("trash_id") or query.get("trash_id", [""])[0]
+            if not trash_id:
+                self.send_json(400, {"error": "Missing 'trash_id'"})
+                return True
+            is_local, remote_endpoint = self._app().resolve_target_node_endpoint(target_node)
+            if self.handle_remote_node_status(remote_endpoint, target_node):
+                return True
+            if not is_local and remote_endpoint:
+                self.proxy_to_remote_storage(remote_endpoint, "POST", "/storage/trash/restore", query, body_bytes=json.dumps(body).encode("utf-8"))
+                return True
+            ensure_storage_root()
+            res = restore_from_trash(STORAGE_ROOT, trash_id)
+            if not res:
+                self.send_json(404, {"error": "Trash item not found"})
+                return True
+            self.send_json(200, res)
+            return True
+
+        # Storage Subsystem: POST /storage/apps/cleanup (leftovers only)
+        if path == "/storage/apps/cleanup":
+            if not self.check_auth():
+                self.send_json(401, {"error": "Unauthorized"})
+                return True
+            body = self.read_json_body() or {}
+            target_id = (body.get("id") or "").strip()
+            if not target_id or not body.get("confirmed"):
+                self.send_json(400, {"error": "Missing 'id' or explicit 'confirmed': true"})
+                return True
+            cfg = self._app().load_config()
+            local_nid = cfg.get("NODE_ID", cfg.get("node_id", ""))
+            local_name = cfg.get("NODE_NAME", cfg.get("name", local_nid))
+            data = collect_app_storage(BASE_DIR, local_nid, local_name, force_refresh=True)
+            match = next((e for e in data.get("items", []) if e.get("id") == target_id and e.get("is_leftover")), None)
+            if not match:
+                self.send_json(404, {"error": "Flagged leftover item not found (refusing to delete active app data)"})
+                return True
+            safe_p = is_safe_app_browse_path(BASE_DIR, match.get("storage_path", ""))
+            if not safe_p or not safe_p.exists():
+                invalidate_app_storage_cache()
+                self.send_json(200, {"status": "already_clean", "id": target_id})
+                return True
+            try:
+                if safe_p.is_dir():
+                    shutil.rmtree(safe_p)
+                else:
+                    safe_p.unlink()
+                invalidate_app_storage_cache()
+                self.send_json(200, {"status": "cleaned", "id": target_id, "path": str(safe_p)})
+            except Exception as e:
+                self.send_json(500, {"error": f"Cleanup failed: {e}"})
+            return True
+
+        # Storage Subsystem: POST /storage/replication (toggle 2-copy policy)
+        if path == "/storage/replication":
+            if not self.check_auth():
+                self.send_json(401, {"error": "Unauthorized"})
+                return True
+            body = self.read_json_body() or {}
+            rel_path = (body.get("path") or "").replace("\\", "/").strip("/")
+            enabled = bool(body.get("enabled", True))
+            if not rel_path:
+                self.send_json(400, {"error": "Missing 'path'"})
+                return True
+            ensure_storage_root()
+            meta = load_storage_meta(STORAGE_ROOT)
+            replicated = meta.setdefault("replicated", [])
+            if not enabled:
+                meta["replicated"] = [r for r in replicated if (r.get("path") or "").strip("/") != rel_path]
+                save_storage_meta(STORAGE_ROOT, meta)
+                self.send_json(200, {"status": "disabled", "path": rel_path})
+                return True
+            cfg = self._app().load_config()
+            local_nid = cfg.get("NODE_ID", cfg.get("node_id", ""))
+            target_node = body.get("target_node") or ""
+            target_node_name = target_node
+            if not target_node:
+                nodes_data = get_cluster_storage_nodes().get("nodes", [])
+                peer = next((n for n in nodes_data if not n.get("is_local") and (n.get("status") or "").upper() == "ONLINE" and n.get("storage_supported", True)), None)
+                if peer:
+                    target_node = peer.get("node_id") or peer.get("name")
+                    target_node_name = peer.get("name") or target_node
+            existing = next((r for r in replicated if (r.get("path") or "").strip("/") == rel_path), None)
+            rec = existing or {"path": rel_path, "source_node": local_nid, "enabled_at": get_current_iso_timestamp()}
+            rec["target_node"] = target_node
+            rec["target_node_name"] = target_node_name
+            rec["last_sync_at"] = get_current_iso_timestamp()
+            rec["last_status"] = "scheduled" if target_node else "no_peer_online"
+            if not existing:
+                replicated.append(rec)
+            save_storage_meta(STORAGE_ROOT, meta)
+            self.send_json(200, {"status": "enabled", "replication": rec})
+            return True
+
+        # Storage Subsystem: POST /storage/bulk (delete to Trash / pin / unpin)
+        if path == "/storage/bulk":
+            if not self.check_auth():
+                self.send_json(401, {"error": "Unauthorized"})
+                return True
+            body = self.read_json_body() or {}
+            action = (body.get("action") or "").lower()
+            paths_list = body.get("paths") or []
+            if not action or not isinstance(paths_list, list) or not paths_list:
+                self.send_json(400, {"error": "Missing 'action' or non-empty 'paths'"})
+                return True
+            ensure_storage_root()
+            results = []
+            if action == "delete":
+                for rp in paths_list:
+                    try:
+                        sanitize_relative_path(rp)
+                        item = resolve_safe_storage_path(rp)
+                        if item.exists() and item != STORAGE_ROOT:
+                            move_to_trash(STORAGE_ROOT, item, rp)
+                            results.append({"path": rp, "ok": True})
+                        else:
+                            results.append({"path": rp, "ok": False, "error": "Not found"})
+                    except Exception as e:
+                        results.append({"path": rp, "ok": False, "error": str(e)})
+            elif action in ("pin", "unpin"):
+                meta = load_storage_meta(STORAGE_ROOT)
+                pins = meta.setdefault("pins", [])
+                for rp in paths_list:
+                    clean_rp = rp.replace("\\", "/").strip("/")
+                    if action == "pin":
+                        if not any(p.get("path") == clean_rp for p in pins):
+                            pins.insert(0, {"path": clean_rp, "node_id": body.get("node_id") or "", "is_dir": False, "label": clean_rp.split("/")[-1], "pinned_at": get_current_iso_timestamp()})
+                    else:
+                        pins = [p for p in pins if p.get("path") != clean_rp]
+                    results.append({"path": clean_rp, "ok": True})
+                meta["pins"] = pins
+                save_storage_meta(STORAGE_ROOT, meta)
+            else:
+                self.send_json(400, {"error": f"Unsupported bulk action: {action}"})
+                return True
+            self.send_json(200, {"action": action, "results": results})
+            return True
+
         # 1. Storage Subsystem: POST /storage/mkdir
         if path == "/storage/mkdir":
             if not self.check_auth():
@@ -2074,7 +2482,51 @@ class StorageMixin:
             })
             return True
 
-        # Storage Subsystem: DELETE /storage
+        # Storage Subsystem: DELETE /storage/pins
+        if path == "/storage/pins":
+            if not self.check_auth():
+                self.send_json(401, {"error": "Unauthorized"})
+                return True
+            rel_path = query.get("path", [""])[0].replace("\\", "/").strip("/")
+            ensure_storage_root()
+            meta = load_storage_meta(STORAGE_ROOT)
+            meta["pins"] = [p for p in meta.get("pins", []) if p.get("path") != rel_path]
+            save_storage_meta(STORAGE_ROOT, meta)
+            self.send_json(200, {"status": "unpinned", "pins": meta["pins"]})
+            return True
+
+        # Storage Subsystem: DELETE /storage/shortcuts
+        if path == "/storage/shortcuts":
+            if not self.check_auth():
+                self.send_json(401, {"error": "Unauthorized"})
+                return True
+            sc_id = query.get("id", [""])[0].strip()
+            ensure_storage_root()
+            meta = load_storage_meta(STORAGE_ROOT)
+            meta["shortcuts"] = [s for s in meta.get("shortcuts", []) if s.get("id") != sc_id]
+            save_storage_meta(STORAGE_ROOT, meta)
+            self.send_json(200, {"status": "deleted", "shortcuts": meta["shortcuts"]})
+            return True
+
+        # Storage Subsystem: DELETE /storage/trash
+        if path == "/storage/trash":
+            if not self.check_auth():
+                self.send_json(401, {"error": "Unauthorized"})
+                return True
+            target_node = query.get("node", [""])[0]
+            is_local, remote_endpoint = self._app().resolve_target_node_endpoint(target_node)
+            if self.handle_remote_node_status(remote_endpoint, target_node):
+                return True
+            if not is_local and remote_endpoint:
+                self.proxy_to_remote_storage(remote_endpoint, "DELETE", "/storage/trash", query)
+                return True
+            ensure_storage_root()
+            trash_id = query.get("trash_id", [""])[0].strip() or None
+            removed = purge_from_trash(STORAGE_ROOT, trash_id=trash_id)
+            self.send_json(200, {"status": "purged", "removed": removed})
+            return True
+
+        # Storage Subsystem: DELETE /storage (moves to Trash unless ?permanent=1)
         if path == "/storage":
             if not self.check_auth():
                 self.send_json(401, {"error": "Unauthorized"})
@@ -2118,14 +2570,24 @@ class StorageMixin:
                 return True
 
             try:
-                if target_item.is_dir():
-                    shutil.rmtree(target_item)
+                permanent = query.get("permanent", ["0"])[0] in ("1", "true")
+                if permanent:
+                    if target_item.is_dir():
+                        shutil.rmtree(target_item)
+                    else:
+                        target_item.unlink()
+                    self.send_json(200, {
+                        "status": "deleted",
+                        "permanent": True,
+                        "path": req_path
+                    })
                 else:
-                    target_item.unlink()
-                self.send_json(200, {
-                    "status": "deleted",
-                    "path": req_path
-                })
+                    trash_entry = move_to_trash(STORAGE_ROOT, target_item, req_path)
+                    self.send_json(200, {
+                        "status": "trashed",
+                        "trash_id": trash_entry.get("trash_id"),
+                        "path": req_path
+                    })
             except Exception as e:
                 self.send_json(500, {"error": f"Failed to delete item: {e}"})
             return True

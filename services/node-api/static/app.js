@@ -99,6 +99,7 @@ function navigate() {
   loadSession();
   loadPlatformConfig();
   updateHAStatus();
+  if (typeof window.refreshClusterStatusBadge === "function") window.refreshClusterStatusBadge();
   if (hash === "dashboard") loadDashboard();
   else if (hash === "nodes") loadNodes();
   else if (hash === "jobs") loadJobs();
@@ -294,25 +295,59 @@ function updateLastRefreshed() {
   if (el) el.textContent = formatDateIST(new Date());
 }
 
-// 0. Session Info
+// Shared Cluster Status Badge (fixes stuck "Cluster: — checking..." on direct deep links)
+window.refreshClusterStatusBadge = async function () {
+  const topbarStatus = document.getElementById("topbar-cluster-status");
+  const sideStatus = document.getElementById("side-cluster-online");
+  try {
+    const c = await apiFetch("/api/cluster");
+    const nodes = (c.nodes || []).filter(n => n && n.node_id && n.status !== "REMOVED");
+    cachedNodes = nodes;
+    const onlineCount = nodes.filter(n => (n.status || "").toUpperCase() === "ONLINE").length;
+    const isDegraded = (typeof cachedHAStatus !== "undefined" && cachedHAStatus && (!cachedHAStatus.lease_valid || cachedHAStatus.role === "fenced"));
+    let text = `${onlineCount} online`;
+    let cls = "text-online";
+    if (isDegraded) {
+      text = "— degraded";
+      cls = "text-warning";
+    } else if (onlineCount === 0) {
+      text = "— offline";
+      cls = "text-offline";
+    }
+    if (topbarStatus) { topbarStatus.className = cls; topbarStatus.textContent = text; topbarStatus.onclick = null; topbarStatus.style.cursor = "default"; }
+    if (sideStatus) { sideStatus.className = cls; sideStatus.textContent = text; }
+  } catch (err) {
+    const errText = "error (retry)";
+    if (topbarStatus) {
+      topbarStatus.className = "text-offline";
+      topbarStatus.textContent = errText;
+      topbarStatus.style.cursor = "pointer";
+      topbarStatus.title = (err && err.message) ? err.message : "Cluster status unavailable. Click to retry.";
+      topbarStatus.onclick = () => window.refreshClusterStatusBadge();
+    }
+    if (sideStatus) {
+      sideStatus.className = "text-offline";
+      sideStatus.textContent = errText;
+      sideStatus.style.cursor = "pointer";
+      sideStatus.onclick = () => window.refreshClusterStatusBadge();
+    }
+  }
+};
+
+// Session Info
 async function loadSession() {
   try {
     const session = await apiFetch("/api/session").catch(() => null);
     const userEl = document.getElementById("side-session-user");
     const topUserEl = document.getElementById("topbar-user-email");
-    if (session && session.authenticated) {
-      const userText = session.user || "Signed in";
-      if (userEl) userEl.textContent = userText;
-      if (topUserEl) topUserEl.textContent = userText;
-    } else {
-      if (userEl) userEl.textContent = "Local Admin";
-      if (topUserEl) topUserEl.textContent = "Local Admin";
-    }
+    const userText = (session && session.authenticated) ? (session.user || "Signed in") : "Local Admin";
+    if (userEl) { userEl.textContent = userText; userEl.title = userText; }
+    if (topUserEl) { topUserEl.textContent = userText; topUserEl.title = userText; }
   } catch {
     const userEl = document.getElementById("side-session-user");
     const topUserEl = document.getElementById("topbar-user-email");
-    if (userEl) userEl.textContent = "Local Admin";
-    if (topUserEl) topUserEl.textContent = "Local Admin";
+    if (userEl) { userEl.textContent = "Local Admin"; userEl.title = "Local Admin"; }
+    if (topUserEl) { topUserEl.textContent = "Local Admin"; topUserEl.title = "Local Admin"; }
   }
 }
 
