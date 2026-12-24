@@ -95,7 +95,8 @@ function navigate() {
   } else if (hash === "live-call") {
     loadLiveCall();
   } else if (hash === "hardware") {
-    if (typeof loadHardware === "function") loadHardware();
+    // Feature archived to conserve cluster resources; code preserved intact.
+    if (typeof stopAllHardwareSensors === "function") stopAllHardwareSensors();
   } else if (typeof stopAllHardwareSensors === "function") {
     stopAllHardwareSensors();
   }
