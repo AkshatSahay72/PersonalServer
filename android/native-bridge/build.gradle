@@ -7,6 +7,13 @@ repositories {
     mavenCentral()
 }
 
+def psSigningPropsFile = new File(System.getProperty("user.home"), ".ps-signing/keystore.properties")
+def psSigningProps = new Properties()
+def hasReleaseSigning = psSigningPropsFile.exists()
+if (hasReleaseSigning) {
+    psSigningPropsFile.withInputStream { psSigningProps.load(it) }
+}
+
 android {
     namespace 'com.personalserver.bridge'
     compileSdk 34
@@ -15,8 +22,19 @@ android {
         applicationId "com.personalserver.bridge"
         minSdk 26
         targetSdk 34
-        versionCode 11
-        versionName "1.1.0"
+        versionCode 12
+        versionName "1.2.0"
+    }
+
+    signingConfigs {
+        release {
+            if (hasReleaseSigning) {
+                storeFile file(psSigningProps.getProperty("storeFile"))
+                storePassword psSigningProps.getProperty("storePassword")
+                keyAlias psSigningProps.getProperty("keyAlias")
+                keyPassword psSigningProps.getProperty("keyPassword")
+            }
+        }
     }
 
     sourceSets {
@@ -31,14 +49,30 @@ android {
             debuggable true
         }
         release {
+            debuggable false
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (hasReleaseSigning) {
+                signingConfig signingConfigs.release
+            }
         }
     }
 
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+gradle.taskGraph.whenReady { graph ->
+    if (graph.allTasks.any { it.name.toLowerCase().contains("release") }) {
+        if (!hasReleaseSigning) {
+            throw new GradleException("Missing external signing keystore config: " + psSigningPropsFile.absolutePath + " (passwords are never stored in Git).")
+        }
+        def sf = file(psSigningProps.getProperty("storeFile"))
+        if (!sf.exists()) {
+            throw new GradleException("Signing keystore file not found: " + sf.absolutePath)
+        }
     }
 }
 

@@ -139,8 +139,21 @@ public class AlertsOnlyUI {
         Switch sw = new Switch(activity);
         sw.setChecked(checked);
         sw.setOnCheckedChangeListener((buttonView, isChecked) -> {
-            AlertsNotifier.setAlertsOnly(activity, isChecked);
-            activity.recreate();
+            if (!isChecked) {
+                new android.app.AlertDialog.Builder(activity)
+                        .setTitle("Switch to Node mode?")
+                        .setMessage("Node mode enables Tailscale, Accessibility, Termux, and local server services. Do NOT enable this on your personal daily phone.")
+                        .setPositiveButton("Switch to Node", (d, w) -> {
+                            AlertsNotifier.setAlertsOnly(activity, false);
+                            activity.recreate();
+                        })
+                        .setNegativeButton("Cancel", (d, w) -> buttonView.setChecked(true))
+                        .setOnCancelListener(d -> buttonView.setChecked(true))
+                        .show();
+            } else {
+                AlertsNotifier.setAlertsOnly(activity, true);
+                activity.recreate();
+            }
         });
         row.addView(sw);
         return row;
@@ -192,13 +205,16 @@ public class AlertsOnlyUI {
         Button tabW = makeBtn("Warnings", false);
         Button tabL = makeBtn("Login Activity", false);
         Button tabAuth = makeBtn("Re-sign in", false);
+        Button tabFix = makeBtn("Fixes", false);
         tabW.setOnClickListener(v -> { showingLogins = false; renderCached(); });
         tabL.setOnClickListener(v -> { showingLogins = true; renderCached(); });
         tabAuth.setOnClickListener(v -> { notifier.clearSession(); showSignInWebView(); });
+        tabFix.setOnClickListener(v -> showRemoteFixesDialog());
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.rightMargin = dp(6);
         tabs.addView(tabW, lp);
         tabs.addView(tabL, lp);
+        tabs.addView(tabFix, lp);
         tabs.addView(tabAuth);
         root.addView(tabs);
 
@@ -232,7 +248,12 @@ public class AlertsOnlyUI {
         content.removeAllViews();
         String lastCheck = notifier.getLastCheck();
         String lastErr = notifier.getLastError();
-        statusText.setText("Last check: " + (lastCheck.isEmpty() ? "never" : lastCheck) + (lastErr.isEmpty() ? "" : " · " + lastErr));
+        String appVer = "";
+        try {
+            android.content.pm.PackageInfo pi = activity.getPackageManager().getPackageInfo(activity.getPackageName(), 0);
+            appVer = "v" + pi.versionName + " (" + pi.versionCode + ") · ";
+        } catch (Exception ignored) {}
+        statusText.setText(appVer + "Alerts only · Last check: " + (lastCheck.isEmpty() ? "never" : lastCheck) + (lastErr.isEmpty() ? "" : " · " + lastErr));
 
         if (!lastErr.isEmpty()) addCard("Error", lastErr, RED);
 
@@ -277,6 +298,84 @@ public class AlertsOnlyUI {
         } catch (Exception e) {
             addCard("Parse error", e.getMessage(), RED);
         }
+    }
+
+    private void showRemoteFixesDialog() {
+        android.app.KeyguardManager km = (android.app.KeyguardManager) activity.getSystemService(android.content.Context.KEYGUARD_SERVICE);
+        if (km == null || !km.isDeviceSecure()) {
+            new android.app.AlertDialog.Builder(activity)
+                    .setTitle("Screen lock required")
+                    .setMessage("Remote fixes require a secure phone screen lock (PIN, pattern, or fingerprint).")
+                    .setPositiveButton("OK", null)
+                    .show();
+            return;
+        }
+        final String[] nodeNames = {"Mint Laptop (HP 14s)", "Vivo Y31", "Realme 5 Pro"};
+        final String[] nodeIds = {"server-mint-hp14s", "server-5387a86bf36116b1", "server-95bad5ff01424d4c8d184330d6d2e394"};
+        new android.app.AlertDialog.Builder(activity)
+                .setTitle("Choose cluster node")
+                .setItems(nodeNames, (d, idx) -> showActionPicker(nodeNames[idx], nodeIds[idx]))
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void showActionPicker(String nodeName, String nodeId) {
+        final String[] labels = {"Status", "Run doctor", "Doctor fix (safe)", "Restart service", "Sync / update"};
+        final String[] actions = {"status", "run_doctor", "doctor_fix", "restart_service", "sync_update"};
+        new android.app.AlertDialog.Builder(activity)
+                .setTitle(nodeName + " — Fixed allowlist")
+                .setItems(labels, (d, idx) -> {
+                    final String action = actions[idx];
+                    final String label = labels[idx];
+                    new android.app.AlertDialog.Builder(activity)
+                            .setTitle("Confirm: " + label)
+                            .setMessage("Run '" + action + "' on " + nodeName + " over Cloudflare Access?")
+                            .setPositiveButton("Run", (d2, w2) -> executeRemoteAction(nodeId, nodeName, action))
+                            .setNegativeButton("Cancel", null)
+                            .show();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void executeRemoteAction(String nodeId, String nodeName, String action) {
+        if (statusText != null) statusText.setText("Running " + action + " on " + nodeName + "...");
+        Executors.newSingleThreadExecutor().execute(() -> {
+            String title = nodeName + " — " + action;
+            String body;
+            try {
+                java.net.URL url = new java.net.URL("https://server.akshatsahay.in/api/mobile/actions");
+                java.net.HttpURLConnection conn = (java.net.HttpURLConnection) url.openConnection();
+                conn.setRequestMethod("POST");
+                conn.setDoOutput(true);
+                conn.setConnectTimeout(15000);
+                conn.setReadTimeout(70000);
+                conn.setRequestProperty("Content-Type", "application/json");
+                conn.setRequestProperty("Cookie", notifier.getCookie());
+                conn.setRequestProperty("User-Agent", "PersonalServer-Bridge/1.2 RemoteFix");
+                JSONObject payload = new JSONObject();
+                payload.put("node_id", nodeId);
+                payload.put("action", action);
+                byte[] bytes = payload.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                conn.getOutputStream().write(bytes);
+                int code = conn.getResponseCode();
+                java.io.InputStream is = (code >= 200 && code < 300) ? conn.getInputStream() : conn.getErrorStream();
+                java.io.BufferedReader br = new java.io.BufferedReader(new java.io.InputStreamReader(is));
+                StringBuilder sb = new StringBuilder();
+                String ln;
+                while ((ln = br.readLine()) != null) sb.append(ln);
+                br.close();
+                body = "HTTP " + code + "\n" + sb.toString();
+            } catch (Exception e) {
+                body = "Failed: " + e.getMessage();
+            }
+            final String finalBody = body;
+            activity.runOnUiThread(() -> new android.app.AlertDialog.Builder(activity)
+                    .setTitle(title)
+                    .setMessage(finalBody.length() > 1800 ? finalBody.substring(0, 1800) + "..." : finalBody)
+                    .setPositiveButton("OK", null)
+                    .show());
+        });
     }
 
     private void addCard(String title, String body, int accent) {

@@ -365,10 +365,12 @@ def evaluate_live_warnings() -> List[Dict[str, Any]]:
     """Evaluates real cluster state and updates deduplicated warnings."""
     active_keys = set()
 
-    # 1. Nodes offline
+    # 1. Nodes offline (explicitly exclude personal phone server-v2334-a531)
+    EXCLUDED_OFFLINE_NODES = {"server-v2334-a531"}
     nodes_db = _read_json(DATA_DIR / "nodes.json", {"nodes": {}})
     for nid, n in (nodes_db.get("nodes") or {}).items():
-        if not isinstance(n, dict) or n.get("status") == "REMOVED":
+        if not isinstance(n, dict) or n.get("status") == "REMOVED" or nid in EXCLUDED_OFFLINE_NODES or n.get("personal_phone"):
+            resolve_warning(f"node:offline:{nid}")
             continue
         name = n.get("name") or nid
         st = str(n.get("status") or "").upper()

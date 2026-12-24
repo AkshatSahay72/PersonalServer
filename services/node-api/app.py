@@ -641,6 +641,43 @@ class NodeAPIHandler(StorageMixin, HardwareMixin, GatewayMixin, BaseHTTPRequestH
             self.proxy_to_router("GET", self.path)
             return
 
+        if path == "/api/mobile/update/manifest":
+            if not self.check_auth(require_explicit=True):
+                self.send_json(401, {"error": "Unauthorized: verified Cloudflare Access JWT or node token required", "auth_required": True})
+                return
+            from config.remote_actions import get_update_manifest
+            manifest = get_update_manifest()
+            if not manifest:
+                self.send_json(404, {"error": "No release APK published yet"})
+                return
+            self.send_json(200, manifest)
+            return
+
+        if path == "/api/mobile/update/apk":
+            if not self.check_auth(require_explicit=True):
+                self.send_json(401, {"error": "Unauthorized: verified Cloudflare Access JWT or node token required", "auth_required": True})
+                return
+            from config.remote_actions import APK_FILE
+            if not APK_FILE.exists():
+                self.send_json(404, {"error": "Release APK not found"})
+                return
+            data = APK_FILE.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/vnd.android.package-archive")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Content-Disposition", 'attachment; filename="PersonalServerNativeBridge-release.apk"')
+            self.end_headers()
+            self.wfile.write(data)
+            return
+
+        if path == "/api/mobile/actions/audit":
+            if not self.check_auth(require_explicit=True):
+                self.send_json(401, {"error": "Unauthorized", "auth_required": True})
+                return
+            from config.remote_actions import get_audit_log
+            self.send_json(200, {"events": get_audit_log()})
+            return
+
         if path == "/api/mobile/alerts":
             from config.warnings_engine import verify_cf_access_jwt, record_login_activity, get_alerts_payload
             jwt_hdr = (self.headers.get("Cf-Access-Jwt-Assertion") or "").strip()
@@ -1066,6 +1103,36 @@ document.getElementById('cmd-box').textContent = code
             return
 
         if self.handle_storage_post(path, query):
+            return
+
+        if path == "/api/mobile/actions":
+            from config.warnings_engine import verify_cf_access_jwt
+            from config.remote_actions import run_remote_action
+            jwt_hdr = (self.headers.get("Cf-Access-Jwt-Assertion") or "").strip()
+            actor = "node-token"
+            if jwt_hdr:
+                ok, claims, reason = verify_cf_access_jwt(jwt_hdr)
+                if not ok:
+                    self.send_json(401, {"error": f"Cloudflare Access JWT rejected: {reason}", "auth_required": True})
+                    return
+                iat = (claims or {}).get("iat")
+                if isinstance(iat, (int, float)) and (time.time() - float(iat)) > 86400:
+                    self.send_json(401, {"error": "Recent sign-in required for remote actions (>24h old)", "auth_required": True})
+                    return
+                actor = str((claims or {}).get("email") or "operator")
+            elif not self.check_auth(require_explicit=True):
+                self.send_json(401, {"error": "Unauthorized: verified Cloudflare Access JWT or node token required", "auth_required": True})
+                return
+            body = self.read_json_body() or {}
+            node_id = str(body.get("node_id") or "").strip()
+            action = str(body.get("action") or "").strip()
+            if not node_id or not action:
+                self.send_json(400, {"error": "Missing 'node_id' or 'action'"})
+                return
+            cfg = load_config()
+            local_nid = cfg.get("NODE_ID", cfg.get("node_id", ""))
+            code, res = run_remote_action(node_id, action, actor=actor, local_node_id=local_nid)
+            self.send_json(code, res)
             return
 
         if path in ("/api/warnings/ack", "/api/logins/trust", "/api/alerts/test"):
