@@ -95,6 +95,16 @@ is_pid_running() {
     return 1
 }
 
+PYTHON_BIN="python3"
+command -v python3 >/dev/null 2>&1 || PYTHON_BIN="python"
+
+# Ensure loopback volume is mounted before starting workloads (Linux HDD host)
+if [ ! -d "/data/data/com.termux" ] && [ -f "/mnt/DATA/personalserver-docker.img" ]; then
+    if ! mountpoint -q /mnt/ps-docker 2>/dev/null; then
+        echo "WARN: /mnt/ps-docker is not mounted (run: sudo mount /mnt/ps-docker)"
+    fi
+fi
+
 # ------------------------------------------------------------------------------
 # 1. Start Node API
 # ------------------------------------------------------------------------------
@@ -123,7 +133,7 @@ if [ "$node_api_running" = false ]; then
         if [ ! -f "$NODE_API_SCRIPT" ]; then
             echo "FAILED (Script missing: $NODE_API_SCRIPT)"
         else
-            nohup python "$NODE_API_SCRIPT" >> "$NODE_API_LOG" 2>&1 &
+            nohup "$PYTHON_BIN" "$NODE_API_SCRIPT" </dev/null >> "$NODE_API_LOG" 2>&1 &
             new_pid=$!
             echo "$new_pid" > "$NODE_API_PID_FILE"
 
@@ -219,7 +229,7 @@ if [ "$node_worker_running" = false ]; then
         if [ ! -f "$NODE_AGENT_SCRIPT" ]; then
             echo "FAILED (Script missing: $NODE_AGENT_SCRIPT)"
         else
-            nohup python "$NODE_AGENT_SCRIPT" work --daemon >> "$NODE_WORKER_LOG" 2>&1 &
+            nohup "$PYTHON_BIN" "$NODE_AGENT_SCRIPT" work --daemon </dev/null >> "$NODE_WORKER_LOG" 2>&1 &
             new_worker_pid=$!
             echo "$new_worker_pid" > "$NODE_WORKER_PID_FILE"
 
@@ -248,7 +258,7 @@ if [ -f "$APP_ROUTER_SCRIPT" ]; then
             echo "$existing_router_pid" > "$APP_ROUTER_PID_FILE"
             echo "already running (PID: $existing_router_pid, PID file recovered)"
         else
-            nohup python "$APP_ROUTER_SCRIPT" </dev/null >> "$APP_ROUTER_LOG" 2>&1 &
+            nohup "$PYTHON_BIN" "$APP_ROUTER_SCRIPT" </dev/null >> "$APP_ROUTER_LOG" 2>&1 &
             new_router_pid=$!
             echo "$new_router_pid" > "$APP_ROUTER_PID_FILE"
             sleep 1
