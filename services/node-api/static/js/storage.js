@@ -353,6 +353,7 @@ function renderStorageTable() {
     const sizeStr = isDir ? "—" : formatBytes(item.size_bytes);
 
     const itemNodeId = item.node_id || node || "";
+    const safeJsNode = encodeURIComponent(itemNodeId).replace(/'/g, "%27");
     const itemNodeTag = (!selectedStorageNode || selectedStorageNode === "auto") && (item.nodes?.length || item.node_name)
       ? `<span class="cell-muted mono" style="font-size:10px; margin-left:6px; border:1px solid var(--border-color); border-radius:4px; padding:0 5px;">${escapeHtml(item.nodes ? item.nodes.join(", ") : item.node_name)}</span>`
       : "";
@@ -367,12 +368,12 @@ function renderStorageTable() {
     const isSelected = selectedItemName === item.name ? "selected" : "";
 
     return `
-      <tr class="explorer-row ${isSelected}" onclick="selectStorageRow(event, decodeURIComponent('${safeJsName}'))" ondblclick="${isDir ? `loadStorage(decodeURIComponent('${safeJsPath}'), '${node}', true)` : `openPreviewModal(decodeURIComponent('${safeJsPath}'))`}">
+      <tr class="explorer-row ${isSelected}" onclick="selectStorageRow(event, decodeURIComponent('${safeJsName}'))" ondblclick="${isDir ? `loadStorage(decodeURIComponent('${safeJsPath}'), decodeURIComponent('${safeJsNode}'), true)` : `openPreviewModal(decodeURIComponent('${safeJsPath}'), decodeURIComponent('${safeJsNode}'))`}">
         <td>
           <div class="file-name-cell">
             <span class="file-icon">${icon}</span>
             ${isDir
-        ? `<a href="javascript:void(0)" class="mono" style="font-weight: 500;" onclick="event.stopPropagation(); loadStorage(decodeURIComponent('${safeJsPath}'), '${node}', true)">${escapeHtml(item.name)}</a>${itemNodeTag}`
+        ? `<a href="javascript:void(0)" class="mono" style="font-weight: 500;" onclick="event.stopPropagation(); loadStorage(decodeURIComponent('${safeJsPath}'), decodeURIComponent('${safeJsNode}'), true)">${escapeHtml(item.name)}</a>${itemNodeTag}`
         : `<span class="mono">${escapeHtml(item.name)}</span>${itemNodeTag}`
       }
           </div>
@@ -382,13 +383,13 @@ function renderStorageTable() {
         <td class="mono cell-muted">${modStr}</td>
         <td style="text-align: right;">
           <div class="explorer-row-actions">
-            ${!isDir ? `<button class="btn btn-sm btn-primary storage-btn-preview" data-action="preview" data-path="${encodeURIComponent(itemRelPath)}" onclick="event.stopPropagation(); openPreviewModal(decodeURIComponent('${safeJsPath}'))" title="Preview file">Preview</button>` : ''}
+            ${!isDir ? `<button class="btn btn-sm btn-primary storage-btn-preview" data-action="preview" data-path="${encodeURIComponent(itemRelPath)}" onclick="event.stopPropagation(); openPreviewModal(decodeURIComponent('${safeJsPath}'), decodeURIComponent('${safeJsNode}'))" title="Preview file">Preview</button>` : ''}
             ${!isDir ? `<a href="${downloadUrl}" class="btn btn-sm storage-btn-download" download title="Download file" onclick="event.stopPropagation()">Download</a>` : ''}
-            ${isDir ? `<button class="btn btn-sm storage-btn-zip" onclick="downloadFolderZip(event, decodeURIComponent('${safeJsPath}'), '${node}', decodeURIComponent('${safeJsName}'))" title="Download folder as ZIP">ZIP</button>` : ''}
-            <button class="btn btn-sm storage-btn-share" data-action="share" data-is-dir="${isDir}" data-path="${encodeURIComponent(itemRelPath)}" onclick="event.stopPropagation(); openShareModal(decodeURIComponent('${safeJsPath}'), ${isDir})" title="${isDir ? 'Share folder' : 'Share link'}">Share</button>
-            ${isOnline ? `<button class="btn btn-sm" onclick="event.stopPropagation(); renameItem(decodeURIComponent('${safeJsPath}'))" title="Rename">Rename</button>` : ''}
-            ${isOnline ? `<button class="btn btn-sm btn-danger" onclick="event.stopPropagation(); deleteItem(decodeURIComponent('${safeJsPath}'), ${isDir})" title="Delete">Delete</button>` : ''}
-            <button class="btn btn-sm" onclick="event.stopPropagation(); viewStorageProperties(decodeURIComponent('${safeJsPath}'), ${isDir})" title="Item Properties">Props</button>
+            ${isDir ? `<button class="btn btn-sm storage-btn-zip" onclick="downloadFolderZip(event, decodeURIComponent('${safeJsPath}'), decodeURIComponent('${safeJsNode}'), decodeURIComponent('${safeJsName}'))" title="Download folder as ZIP">ZIP</button>` : ''}
+            <button class="btn btn-sm storage-btn-share" data-action="share" data-is-dir="${isDir}" data-path="${encodeURIComponent(itemRelPath)}" onclick="event.stopPropagation(); openShareModal(decodeURIComponent('${safeJsPath}'), ${isDir}, decodeURIComponent('${safeJsNode}'))" title="${isDir ? 'Share folder' : 'Share link'}">Share</button>
+            ${isOnline ? `<button class="btn btn-sm" onclick="event.stopPropagation(); renameItem(decodeURIComponent('${safeJsPath}'), decodeURIComponent('${safeJsNode}'))" title="Rename">Rename</button>` : ''}
+            ${isOnline ? `<button class="btn btn-sm btn-danger" onclick="event.stopPropagation(); deleteItem(decodeURIComponent('${safeJsPath}'), ${isDir}, decodeURIComponent('${safeJsNode}'))" title="Delete">Delete</button>` : ''}
+            <button class="btn btn-sm" onclick="event.stopPropagation(); viewStorageProperties(decodeURIComponent('${safeJsPath}'), ${isDir}, decodeURIComponent('${safeJsNode}'))" title="Item Properties">Props</button>
           </div>
         </td>
       </tr>
@@ -872,7 +873,7 @@ async function handleCreateFolder() {
 }
 
 // Rename item (using custom modal)
-window.renameItem = async function (itemRelPath) {
+window.renameItem = async function (itemRelPath, nodeOverride = "") {
   const oldName = itemRelPath.split("/").pop();
   const newName = await showCustomPrompt({
     title: "Rename item",
@@ -888,11 +889,12 @@ window.renameItem = async function (itemRelPath) {
   });
   if (!newName) return;
 
-  let nodeObj = cachedStorageNodes.find(n => n.name === selectedStorageNode || n.node_id === selectedStorageNode);
+  const targetNode = nodeOverride || selectedStorageNode;
+  let nodeObj = cachedStorageNodes.find(n => n.name === targetNode || n.node_id === targetNode);
   const isLocal = !nodeObj || nodeObj.is_local;
   const renameUrl = isLocal
     ? `/storage/rename`
-    : `/storage/rename?node=${encodeURIComponent(selectedStorageNode)}`;
+    : `/storage/rename?node=${encodeURIComponent(targetNode)}`;
 
   try {
     await apiFetch(renameUrl, {
@@ -910,7 +912,7 @@ window.renameItem = async function (itemRelPath) {
 };
 
 // Delete item (using custom modal)
-window.deleteItem = async function (itemRelPath, isDir) {
+window.deleteItem = async function (itemRelPath, isDir, nodeOverride = "") {
   const itemName = itemRelPath.split("/").pop();
   const confirmed = await showCustomConfirm({
     title: `Delete ${isDir ? 'Folder' : 'File'}`,
@@ -920,11 +922,12 @@ window.deleteItem = async function (itemRelPath, isDir) {
   });
   if (!confirmed) return;
 
-  let nodeObj = cachedStorageNodes.find(n => n.name === selectedStorageNode || n.node_id === selectedStorageNode);
+  const targetNode = nodeOverride || selectedStorageNode;
+  let nodeObj = cachedStorageNodes.find(n => n.name === targetNode || n.node_id === targetNode);
   const isLocal = !nodeObj || nodeObj.is_local;
   const deleteUrl = isLocal
     ? `/storage?path=${encodeURIComponent(itemRelPath)}`
-    : `/storage?node=${encodeURIComponent(selectedStorageNode)}&path=${encodeURIComponent(itemRelPath)}`;
+    : `/storage?node=${encodeURIComponent(targetNode)}&path=${encodeURIComponent(itemRelPath)}`;
 
   try {
     await apiFetch(deleteUrl, {
@@ -937,9 +940,10 @@ window.deleteItem = async function (itemRelPath, isDir) {
 };
 
 // View Storage Item Properties (Windows Explorer Style)
-window.viewStorageProperties = function (itemRelPath, isDir) {
+window.viewStorageProperties = function (itemRelPath, isDir, nodeOverride = "") {
   const itemName = itemRelPath.split("/").pop();
-  const item = cachedStorageItems.find(i => i.name === itemName);
+  const item = cachedStorageItems.find(i => i.name === itemName && (!nodeOverride || !i.node_id || i.node_id === nodeOverride))
+    || cachedStorageItems.find(i => i.name === itemName);
 
   const panel = document.getElementById("storage-properties-panel");
   const title = document.getElementById("storage-props-title");
@@ -947,8 +951,11 @@ window.viewStorageProperties = function (itemRelPath, isDir) {
 
   if (title) title.textContent = `Properties: ${itemName}`;
 
-  let nodeObj = cachedStorageNodes.find(n => n.name === selectedStorageNode || n.node_id === selectedStorageNode);
-  const nodeName = nodeObj ? (nodeObj.name || nodeObj.node_id) : (selectedStorageNode || "vivo-y31");
+  const targetNode = (nodeOverride && nodeOverride !== "auto")
+    ? nodeOverride
+    : (item?.node_id || ((selectedStorageNode && selectedStorageNode !== "auto") ? selectedStorageNode : ""));
+  let nodeObj = cachedStorageNodes.find(n => n.name === targetNode || n.node_id === targetNode);
+  const nodeName = nodeObj ? (nodeObj.name || nodeObj.node_id) : (item?.node_name || targetNode || "local");
   const status = (nodeObj?.status || "ONLINE").toUpperCase();
   const sizeStr = item ? (isDir ? "—" : formatBytes(item.size_bytes)) : "—";
   const modStr = item?.modified ? formatDateIST(item.modified) : "-";
@@ -961,7 +968,7 @@ window.viewStorageProperties = function (itemRelPath, isDir) {
     <div class="detail-item"><span class="detail-label">Logical Path</span><span class="detail-value mono">Home/${escapeHtml(itemRelPath)}</span></div>
     <div class="detail-item"><span class="detail-label">Size</span><span class="detail-value mono">${sizeStr}</span></div>
     <div class="detail-item"><span class="detail-label">Modified</span><span class="detail-value mono">${modStr}</span></div>
-    <div class="detail-item"><span class="detail-label">Storage Node</span><span class="detail-value mono">${nodeName}</span></div>
+    <div class="detail-item"><span class="detail-label">Storage Node</span><span class="detail-value mono">${escapeHtml(nodeName)}</span></div>
     <div class="detail-item"><span class="detail-label">Physical Path</span><span class="detail-value mono">${physPath}</span></div>
     <div class="detail-item"><span class="detail-label">Status</span><span class="detail-value text-online">${status === 'ONLINE' ? 'Healthy' : status}</span></div>
   `;
@@ -970,12 +977,14 @@ window.viewStorageProperties = function (itemRelPath, isDir) {
   if (propsPreviewBtn) {
     propsPreviewBtn.style.display = isDir ? "none" : "inline-flex";
     propsPreviewBtn.setAttribute("data-item-path", itemRelPath);
+    propsPreviewBtn.setAttribute("data-item-node", targetNode);
   }
 
   const propsShareBtn = document.getElementById("storage-props-share-btn");
   if (propsShareBtn) {
     propsShareBtn.style.display = isDir ? "none" : "inline-flex";
     propsShareBtn.setAttribute("data-item-path", itemRelPath);
+    propsShareBtn.setAttribute("data-item-node", targetNode);
   }
 
   panel.style.display = "block";
@@ -990,13 +999,15 @@ window.closeStorageProperties = function () {
 window.previewCurrentPropsItem = function () {
   const propsPreviewBtn = document.getElementById("storage-props-preview-btn");
   const path = propsPreviewBtn?.getAttribute("data-item-path");
-  if (path) openPreviewModal(path);
+  const node = propsPreviewBtn?.getAttribute("data-item-node") || "";
+  if (path) openPreviewModal(path, node);
 };
 
 window.shareCurrentPropsItem = function () {
   const propsShareBtn = document.getElementById("storage-props-share-btn");
   const path = propsShareBtn?.getAttribute("data-item-path");
-  if (path) openShareModal(path);
+  const node = propsShareBtn?.getAttribute("data-item-node") || "";
+  if (path) openShareModal(path, false, node);
 };
 
 // ==========================================
@@ -1005,10 +1016,12 @@ window.shareCurrentPropsItem = function () {
 
 let currentSharingPath = null;
 let currentSharingIsDir = false;
+let currentSharingNode = "";
 
-window.openShareModal = async function (itemRelPath, isDir = false) {
+window.openShareModal = async function (itemRelPath, isDir = false, nodeOverride = "") {
   currentSharingPath = itemRelPath;
   currentSharingIsDir = Boolean(isDir);
+  currentSharingNode = (nodeOverride && nodeOverride !== "auto") ? nodeOverride : ((selectedStorageNode && selectedStorageNode !== "auto") ? selectedStorageNode : "");
   const itemName = itemRelPath.split("/").pop();
 
   const backdrop = document.getElementById("storage-share-modal-backdrop");
@@ -1041,7 +1054,7 @@ window.openShareModal = async function (itemRelPath, isDir = false) {
   if (contentEl) contentEl.style.display = "none";
 
   try {
-    const cleanNode = (selectedStorageNode && selectedStorageNode !== "auto") ? selectedStorageNode : "";
+    const cleanNode = currentSharingNode || ((selectedStorageNode && selectedStorageNode !== "auto") ? selectedStorageNode : "");
     const nodeParam = cleanNode ? `&node=${encodeURIComponent(cleanNode)}` : "";
     const res = await apiFetch(`/storage/share?path=${encodeURIComponent(itemRelPath)}${nodeParam}`);
 
@@ -1110,7 +1123,7 @@ window.toggleFileSharing = async function (event) {
   if (statusText) statusText.textContent = isEnabling ? "ON" : "OFF";
 
   try {
-    const cleanNode = (selectedStorageNode && selectedStorageNode !== "auto") ? selectedStorageNode : "";
+    const cleanNode = currentSharingNode || ((selectedStorageNode && selectedStorageNode !== "auto") ? selectedStorageNode : "");
     if (isEnabling) {
       const uploadToggle = document.getElementById("share-upload-toggle-input");
       const uploadPermRow = document.getElementById("share-upload-perm-row");
@@ -1162,7 +1175,7 @@ window.toggleShareUploadPermission = async function (event) {
   const urlInput = document.getElementById("share-url-input");
   const errorEl = document.getElementById("share-modal-error");
   try {
-    const cleanNode = (selectedStorageNode && selectedStorageNode !== "auto") ? selectedStorageNode : "";
+    const cleanNode = currentSharingNode || ((selectedStorageNode && selectedStorageNode !== "auto") ? selectedStorageNode : "");
     const res = await apiFetch("/storage/share", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -1221,7 +1234,7 @@ window.saveSharePin = async function () {
   }
   if (saveBtn) saveBtn.disabled = true;
   try {
-    const cleanNode = (selectedStorageNode && selectedStorageNode !== "auto") ? selectedStorageNode : "";
+    const cleanNode = currentSharingNode || ((selectedStorageNode && selectedStorageNode !== "auto") ? selectedStorageNode : "");
     const res = await apiFetch("/storage/share", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -1250,7 +1263,7 @@ window.clearSharePin = async function () {
   const errorEl = document.getElementById("share-modal-error");
   if (errorEl) { errorEl.style.display = "none"; errorEl.textContent = ""; }
   try {
-    const cleanNode = (selectedStorageNode && selectedStorageNode !== "auto") ? selectedStorageNode : "";
+    const cleanNode = currentSharingNode || ((selectedStorageNode && selectedStorageNode !== "auto") ? selectedStorageNode : "");
     const res = await apiFetch("/storage/share", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -1322,6 +1335,7 @@ window.copyShareUrl = async function () {
 // ==========================================
 
 let currentPreviewPath = null;
+let currentPreviewNode = "";
 let currentPreviewList = [];
 let currentPreviewIndex = -1;
 
@@ -1334,7 +1348,7 @@ function _buildPreviewList() {
 
 function _prefetchAdjacentImages(idx) {
   const imgExts = new Set(["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico"]);
-  const cleanNode = (selectedStorageNode && selectedStorageNode !== "auto") ? selectedStorageNode : "";
+  const cleanNode = currentPreviewNode || ((selectedStorageNode && selectedStorageNode !== "auto") ? selectedStorageNode : "");
   const nodeParam = cleanNode ? `&node=${encodeURIComponent(cleanNode)}` : "";
   [-1, 1].forEach(offset => {
     const p = currentPreviewList[idx + offset];
@@ -1351,7 +1365,12 @@ window.navigatePreview = function (delta) {
   if (!currentPreviewList.length) return;
   const nextIdx = currentPreviewIndex + delta;
   if (nextIdx >= 0 && nextIdx < currentPreviewList.length) {
-    window.openPreviewModal(currentPreviewList[nextIdx]);
+    const nextPath = currentPreviewList[nextIdx];
+    const nextName = nextPath.split("/").pop();
+    const nextItem = Array.isArray(cachedStorageItems)
+      ? cachedStorageItems.find(it => !it.is_dir && it.name === nextName)
+      : null;
+    window.openPreviewModal(nextPath, nextItem?.node_id || currentPreviewNode);
   }
 };
 
@@ -1367,8 +1386,9 @@ window.addEventListener("keydown", (e) => {
   }
 });
 
-window.openPreviewModal = async function (itemRelPath) {
+window.openPreviewModal = async function (itemRelPath, nodeOverride = "") {
   currentPreviewPath = itemRelPath;
+  currentPreviewNode = (nodeOverride && nodeOverride !== "auto") ? nodeOverride : ((selectedStorageNode && selectedStorageNode !== "auto") ? selectedStorageNode : "");
   currentPreviewList = _buildPreviewList();
   currentPreviewIndex = currentPreviewList.indexOf(itemRelPath);
 
@@ -1419,7 +1439,7 @@ window.openPreviewModal = async function (itemRelPath) {
   if (badgeEl) badgeEl.textContent = ext ? `.${ext}` : "file";
   if (metaEl) metaEl.textContent = `Logical Path: Home/${itemRelPath}`;
 
-  const cleanNode = (selectedStorageNode && selectedStorageNode !== "auto") ? selectedStorageNode : "";
+  const cleanNode = currentPreviewNode || ((selectedStorageNode && selectedStorageNode !== "auto") ? selectedStorageNode : "");
   const nodeParam = cleanNode ? `&node=${encodeURIComponent(cleanNode)}` : "";
   const previewUrl = `/storage/preview?path=${encodeURIComponent(itemRelPath)}${nodeParam}`;
   const downloadUrl = `/storage/download?path=${encodeURIComponent(itemRelPath)}${nodeParam}`;
