@@ -279,18 +279,27 @@ class HardwareMixin:
                 self.send_json(500, {"error": f"Failed to retrieve recording: {e}"})
                 return True
 
-        # 3b2e. Phase 2 Device Controls Discovery: GET /hardware/controls
+        # 3b2e. Phase 2/3 Device Controls Discovery: GET /hardware/controls
         if path in ("/hardware/controls", "/api/hardware/controls"):
             if not self.check_auth():
                 self.send_json(401, {"error": "Unauthorized"})
                 return True
-            resp = _bridge_sensor_rpc("device_control", "CTRL_DISCOVER", {}, timeout=4.0)
-            ok = bool(resp.get("success"))
-            self.send_json(200 if ok else 503, {
-                "success": ok,
-                "controls": resp.get("data") if ok else {},
-                "error": None if ok else (resp.get("error") or resp.get("error_message")),
-            })
+            import os as _os
+            is_android = _os.path.exists("/data/data/com.termux") or _os.path.exists("/system/build.prop")
+            if is_android:
+                resp = _bridge_sensor_rpc("device_control", "CTRL_DISCOVER", {}, timeout=4.0)
+                ok = bool(resp.get("success"))
+                self.send_json(200 if ok else 503, {
+                    "success": ok,
+                    "controls": resp.get("data") if ok else {},
+                    "error": None if ok else (resp.get("error") or resp.get("error_message")),
+                })
+                return True
+            try:
+                from config.desktop_hardware import discover_desktop_controls
+                self.send_json(200, {"success": True, "controls": discover_desktop_controls(), "error": None})
+            except Exception as exc:
+                self.send_json(500, {"success": False, "controls": {}, "error": str(exc)})
             return True
 
         # 3b2c. Hardware Sensors Discovery & Telemetry (Phase 1): GET /hardware/sensors
@@ -680,13 +689,32 @@ class HardwareMixin:
                 self.send_json(500, {"error": f"Failed updating live call session: {e}"})
                 return True
 
-        # 0a3f. Phase 2 Device Controls Action: POST /hardware/controls
+        # 0a3f. Phase 2/3 Device Controls Action: POST /hardware/controls
         if path in ("/hardware/controls", "/api/hardware/controls"):
             if not self.check_auth():
                 self.send_json(401, {"error": "Unauthorized"})
                 return True
             body = self.read_json_body() or {}
             action = str(body.get("action") or body.get("operation") or "").strip().upper()
+            params = body.get("params") if isinstance(body.get("params"), dict) else {
+                k: v for k, v in body.items() if k not in ("action", "operation", "params")
+            }
+            import os as _os
+            is_android = _os.path.exists("/data/data/com.termux") or _os.path.exists("/system/build.prop")
+            if not is_android:
+                try:
+                    from config.desktop_hardware import run_desktop_action
+                    data = run_desktop_action(action, params)
+                    ok = bool(data.get("ok", True)) and not data.get("error")
+                    self.send_json(200 if ok else 400, {
+                        "success": ok,
+                        "operation": action,
+                        "data": data,
+                        "error": None if ok else data.get("error"),
+                    })
+                except Exception as exc:
+                    self.send_json(500, {"success": False, "error": str(exc)})
+                return True
             op_map = {
                 "DISCOVER": "CTRL_DISCOVER",
                 "VIBRATE": "CTRL_VIBRATE",
@@ -709,9 +737,6 @@ class HardwareMixin:
             if not op:
                 self.send_json(400, {"error": f"Unknown control action '{action}'", "allowed": sorted(op_map.keys())})
                 return True
-            params = body.get("params") if isinstance(body.get("params"), dict) else {
-                k: v for k, v in body.items() if k not in ("action", "operation", "params")
-            }
             resp = _bridge_sensor_rpc("device_control", op, params, timeout=6.0)
             ok = bool(resp.get("success"))
             self.send_json(200 if ok else 400, {

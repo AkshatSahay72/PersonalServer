@@ -186,14 +186,36 @@ async function loadHardwareControls() {
           <pre id="hw-wifi-out" class="mono" style="margin:0;font-size:11px;padding:6px;border-radius:6px;background:rgba(0,0,0,0.22);">${escapeHtml(`SSID: ${w.ssid || "-"}\nRSSI: ${w.rssi_dbm ?? "-"} dBm · ${w.frequency_mhz ?? "-"} MHz\nSpeed: ${w.link_speed_mbps ?? "-"} Mbps`)}</pre>
         </div>`);
     }
-    cards.push(`
-      <div style="padding:12px;border:1px solid var(--border-color,#2a2f3a);border-radius:8px;display:flex;flex-direction:column;gap:6px;">
-        <div style="display:flex;justify-content:space-between;align-items:center;">
-          <span class="mono" style="font-size:12px;font-weight:600;">📍 GPS &amp; Power</span>
-          <button type="button" class="btn btn-sm btn-secondary" onclick="refreshHwGps()">Get Fix</button>
-        </div>
-        <pre id="hw-gps-out" class="mono" style="margin:0;font-size:11px;padding:6px;border-radius:6px;background:rgba(0,0,0,0.22);">${escapeHtml(`GPS perm: ${c.gps_permission_granted ? "OK" : "missing"}\nADB WiFi perm: ${c.write_secure_settings ? "OK" : "grant via adb"}`)}</pre>
-      </div>`);
+    if (c.notify) {
+      cards.push(`
+        <div style="padding:12px;border:1px solid var(--border-color,#2a2f3a);border-radius:8px;display:flex;flex-direction:column;gap:8px;">
+          <div class="mono" style="font-size:12px;font-weight:600;">💬 Desktop Notification</div>
+          <div style="display:flex;gap:6px;">
+            <input type="text" id="hw-notify-input" class="form-input mono" placeholder="Popup message..." style="flex:1;min-width:120px;">
+            <button type="button" class="btn btn-sm btn-secondary" onclick="sendHwNotify()">Send</button>
+          </div>
+          <div id="hw-act-status" class="mono cell-muted" style="font-size:11px;">Ready</div>
+        </div>`);
+    }
+    if (c.mounts && c.mounts.length) {
+      const mLines = c.mounts.map(m => `${m.mount}: ${m.used}/${m.size} (${m.percent}) · free ${m.avail}`).join("\n");
+      const tLines = (c.thermals || []).slice(0, 4).join("\n");
+      cards.push(`
+        <div style="padding:12px;border:1px solid var(--border-color,#2a2f3a);border-radius:8px;display:flex;flex-direction:column;gap:6px;">
+          <div class="mono" style="font-size:12px;font-weight:600;">💾 Mounts &amp; Thermals</div>
+          <pre class="mono" style="margin:0;font-size:11px;padding:6px;border-radius:6px;background:rgba(0,0,0,0.22);">${escapeHtml(mLines + (tLines ? "\n" + tLines : ""))}</pre>
+        </div>`);
+    }
+    if (!c.desktop) {
+      cards.push(`
+        <div style="padding:12px;border:1px solid var(--border-color,#2a2f3a);border-radius:8px;display:flex;flex-direction:column;gap:6px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <span class="mono" style="font-size:12px;font-weight:600;">📍 GPS &amp; Power</span>
+            <button type="button" class="btn btn-sm btn-secondary" onclick="refreshHwGps()">Get Fix</button>
+          </div>
+          <pre id="hw-gps-out" class="mono" style="margin:0;font-size:11px;padding:6px;border-radius:6px;background:rgba(0,0,0,0.22);">${escapeHtml(`GPS perm: ${c.gps_permission_granted ? "OK" : "missing"}\nADB WiFi perm: ${c.write_secure_settings ? "OK" : "grant via adb"}`)}</pre>
+        </div>`);
+    }
     el.innerHTML = cards.join("");
   } catch (err) {
     el.innerHTML = `<div class="mono cell-muted" style="padding:12px;">Controls unavailable: ${escapeHtml(err.message)}</div>`;
@@ -237,6 +259,13 @@ window.sendHwTts = async function() {
   const text = inp ? inp.value.trim() : "";
   if (!text) return;
   await window.runHwControl("TTS_SPEAK", { text });
+};
+
+window.sendHwNotify = async function() {
+  const inp = document.getElementById("hw-notify-input");
+  const text = inp ? inp.value.trim() : "";
+  if (!text) return;
+  await window.runHwControl("NOTIFY", { title: "PersonalServer", text });
 };
 
 window.refreshHwWifi = async function() {
