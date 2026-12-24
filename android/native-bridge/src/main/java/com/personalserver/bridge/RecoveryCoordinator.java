@@ -56,6 +56,7 @@ public class RecoveryCoordinator {
     private final Context context;
     private final TermuxRecoveryManager termuxManager;
     private final TailscaleRecoveryManager tailscaleManager;
+    private final AlertsNotifier alertsNotifier;
     private final SharedPreferences prefs;
 
     private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
@@ -85,6 +86,7 @@ public class RecoveryCoordinator {
         this.context = context.getApplicationContext();
         this.termuxManager = new TermuxRecoveryManager(this.context);
         this.tailscaleManager = new TailscaleRecoveryManager(this.context);
+        this.alertsNotifier = new AlertsNotifier(this.context);
         this.prefs = this.context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
     }
 
@@ -287,6 +289,9 @@ public class RecoveryCoordinator {
             } else {
                 lastTsConnectedState = tsConnected;
             }
+
+            // 3. Poll shared warnings & notify once per new warning / recovery (15 min interval)
+            alertsNotifier.maybePoll(now);
 
         } catch (Exception e) {
             Log.e(TAG, "Error in supervisor cycle: " + e.getMessage(), e);
