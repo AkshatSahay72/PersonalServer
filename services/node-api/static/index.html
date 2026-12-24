@@ -1512,6 +1512,21 @@
 
           <h3 class="mono" style="font-size:12px;margin:20px 0 8px;">Device Controls, RF &amp; Location (Phase 2)</h3>
           <div id="hw-controls-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px;"></div>
+
+          <div style="margin-top:20px;padding:12px;border:1px solid var(--border-color,#2a2f3a);border-radius:8px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
+              <div>
+                <h3 class="mono" style="font-size:12px;margin:0;">📡 Spatial RF Tripwire (Walk-By RSSI Variance Monitor)</h3>
+                <span id="hw-spatial-meta" class="mono cell-muted" style="font-size:11px;">Baseline: - · Current: - · Delta: - · StdDev: -</span>
+              </div>
+              <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+                <span id="hw-spatial-badge" class="badge badge-secondary mono" style="font-size:10px;">IDLE</span>
+                <button type="button" id="hw-spatial-toggle-btn" class="btn btn-sm btn-secondary" onclick="toggleSpatialMonitor()">▶ Start Monitor</button>
+                <button type="button" class="btn btn-sm" onclick="resetSpatialBaseline()">↺ Calibrate Baseline</button>
+              </div>
+            </div>
+            <svg id="hw-spatial-chart" viewBox="0 0 600 90" style="width:100%;height:90px;background:rgba(0,0,0,0.22);border-radius:6px;display:block;"></svg>
+          </div>
           <div id="hw-sensors-note" class="mono cell-muted" style="font-size:11px;margin-top:12px;"></div>
         </div>
       </section>

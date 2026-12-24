@@ -44,6 +44,61 @@ def _bridge_sensor_rpc(capability: str, operation: str, parameters: dict = None,
         return {"success": False, "error": f"Native Bridge unreachable: {exc}", "error_code": "BRIDGE_UNREACHABLE"}
 
 
+import collections as _collections
+import math as _math
+
+_SPATIAL_HISTORY = _collections.deque(maxlen=40)
+
+
+def _record_spatial_sample(rssi_dbm, ssid=None, freq_mhz=None, source="unknown"):
+    now = time.time()
+    sample = {
+        "ts": now,
+        "rssi_dbm": float(rssi_dbm) if rssi_dbm is not None else None,
+        "ssid": ssid,
+        "freq_mhz": freq_mhz,
+        "source": source,
+    }
+    if sample["rssi_dbm"] is not None:
+        _SPATIAL_HISTORY.append(sample)
+    valid = [s["rssi_dbm"] for s in _SPATIAL_HISTORY if s.get("rssi_dbm") is not None]
+    if not valid:
+        return {
+            "status": "NO_SIGNAL",
+            "samples": 0,
+            "current_rssi_dbm": None,
+            "baseline_rssi_dbm": None,
+            "delta_dbm": 0.0,
+            "std_dbm": 0.0,
+            "history": [],
+            "source": source,
+        }
+    cur = valid[-1]
+    base_slice = valid[:-3] if len(valid) >= 6 else valid
+    baseline = sum(base_slice) / len(base_slice)
+    variance = sum((v - baseline) ** 2 for v in valid) / len(valid)
+    std_dbm = _math.sqrt(variance)
+    delta = cur - baseline
+    if abs(delta) >= 4.0 or std_dbm >= 2.5:
+        state = "MOTION_ALERT"
+    elif abs(delta) >= 2.0 or std_dbm >= 1.2:
+        state = "DISTURBED"
+    else:
+        state = "STEADY"
+    return {
+        "status": state,
+        "samples": len(valid),
+        "current_rssi_dbm": round(cur, 2),
+        "baseline_rssi_dbm": round(baseline, 2),
+        "delta_dbm": round(delta, 2),
+        "std_dbm": round(std_dbm, 2),
+        "ssid": ssid,
+        "freq_mhz": freq_mhz,
+        "source": source,
+        "history": [{"ts": s["ts"], "rssi_dbm": s["rssi_dbm"]} for s in _SPATIAL_HISTORY],
+    }
+
+
 class HardwareMixin:
     """OOP mixin providing hardware and live-call HTTP and WebSocket route handlers."""
 
@@ -278,6 +333,27 @@ class HardwareMixin:
             except Exception as e:
                 self.send_json(500, {"error": f"Failed to retrieve recording: {e}"})
                 return True
+
+        # 3b2f. Spatial Stage 1 — Live Wi-Fi RSSI Baseline & Walk-By Variance: GET /hardware/spatial
+        if path in ("/hardware/spatial", "/api/hardware/spatial"):
+            if not self.check_auth():
+                self.send_json(401, {"error": "Unauthorized"})
+                return True
+            import os as _os
+            is_android = _os.path.exists("/data/data/com.termux") or _os.path.exists("/system/build.prop")
+            try:
+                if is_android:
+                    resp = _bridge_sensor_rpc("device_control", "CTRL_WIFI_INFO", {"include_scan": False}, timeout=4.0)
+                    w = resp.get("data") if resp.get("success") and isinstance(resp.get("data"), dict) else {}
+                    res = _record_spatial_sample(w.get("rssi_dbm"), w.get("ssid"), w.get("frequency_mhz"), source="android_bridge")
+                else:
+                    from config.desktop_hardware import get_wifi_info
+                    w = get_wifi_info(include_scan=False)
+                    res = _record_spatial_sample(w.get("rssi_dbm"), w.get("ssid"), w.get("frequency_mhz"), source="linux_nmcli")
+                self.send_json(200, {"success": True, **res})
+            except Exception as exc:
+                self.send_json(500, {"success": False, "error": str(exc)})
+            return True
 
         # 3b2e. Phase 2/3 Device Controls Discovery: GET /hardware/controls
         if path in ("/hardware/controls", "/api/hardware/controls"):
@@ -688,6 +764,15 @@ class HardwareMixin:
             except Exception as e:
                 self.send_json(500, {"error": f"Failed updating live call session: {e}"})
                 return True
+
+        # 0a3g. Spatial Stage 1 — Reset Empty-Room Baseline: POST /hardware/spatial/reset
+        if path in ("/hardware/spatial/reset", "/api/hardware/spatial/reset"):
+            if not self.check_auth():
+                self.send_json(401, {"error": "Unauthorized"})
+                return True
+            _SPATIAL_HISTORY.clear()
+            self.send_json(200, {"success": True, "samples": 0, "status": "RESET"})
+            return True
 
         # 0a3f. Phase 2/3 Device Controls Action: POST /hardware/controls
         if path in ("/hardware/controls", "/api/hardware/controls"):

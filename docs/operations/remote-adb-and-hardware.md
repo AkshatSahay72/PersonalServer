@@ -68,7 +68,17 @@ python scripts/adb_remote.py harden vivo-y31
 - **One "Hardware" Tab in the Dashboard:** Select any node → the UI dynamically renders only the cards/controls that node supports (missing sensors show nothing or `Not Present`).
 - **Zero Idle Drain:** Every sensor/GPS/camera stream is bounded (e.g., max 5 min auto-stop) and released to `IDLE` the moment the tab is closed.
 
-### Suggested Rollout Order
+### Implementation Status (Verified 2026-12-24)
+- **Phase 1 — Hardware & Sensors Tab (No APK Rebuild):** **COMPLETED & VERIFIED LIVE** (`f352b15`)
+  - Direct Native Bridge `:8765` RPC for `accelerometer`, `gyroscope`, `magnetometer`, `ambient_light`, `proximity` (`START` / `READ` / `STOP` verified on both Vivo Y31 and Realme 5 Pro).
+- **Phase 2 — Android Native Bridge Controls APK:** **COMPLETED & VERIFIED LIVE** (`a70aaa4`)
+  - Added `DeviceControlBridgeManager.java` with `VIBRATE`, `TORCH`, `VOLUME_GET/SET`, `TONE_BEEP`, `TTS_SPEAK`, `WIFI_INFO`, `GPS_FIX`, `POWER_INFO`, `ENABLE_ADB_WIFI` (`WRITE_SECURE_SETTINGS` granted on both phones).
+- **Phase 3 — Desktop / Laptop Controls (Mint HP 14s & Windows Aki):** **COMPLETED & VERIFIED LIVE** (`33af8f8`)
+  - Added `config/desktop_hardware.py` (`pactl`/`amixer` volume, `spd-say`/`System.Speech` TTS, `notify-send`, `nmcli` Wi-Fi/RF scan, `df` mounts, `sensors` thermals).
+- **Spatial Stage 1 — Wi-Fi RSSI Baseline & Walk-By Variance Monitor:** **COMPLETED & VERIFIED LIVE**
+  - Added `/api/hardware/spatial` + `/api/hardware/spatial/reset` and live SVG RSSI sparkline with `STEADY` / `DISTURBED` / `MOTION_ALERT` detection inside `#hardware`.
+
+### Suggested Rollout Order (Original Plan)
 - **Phase 1 (No APK rebuild):** Add the **Hardware** tab exposing the 5 existing sensors + battery/thermal/volume telemetry from the Python API.
 - **Phase 2 (Single APK update):** Add GPS, Vibrator, Standalone Torch, TTS, Volume API, Wi-Fi/Cell RSSI, and Significant Motion trigger to `com.personalserver.bridge`.
 - **Phase 3 (Desktop agents):** Add volume, brightness, notifications, disk/mount health, and SMART temps to the Linux/Windows workers.

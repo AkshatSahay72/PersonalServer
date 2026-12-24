@@ -138,7 +138,7 @@ def send_notification(title: str, body: str) -> Dict[str, Any]:
 def get_mounts_and_thermals() -> Dict[str, Any]:
     mounts: List[Dict[str, Any]] = []
     if shutil.which("df"):
-        rc, out, _ = _run_cmd(["df", "-BG", "-P", "--output=source,target,size,used,avail,pcent"])
+        rc, out, _ = _run_cmd(["df", "-BG", "--output=source,target,size,used,avail,pcent"])
         if rc == 0:
             for line in out.splitlines()[1:]:
                 cols = line.split()
