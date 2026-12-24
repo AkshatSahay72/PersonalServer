@@ -1692,7 +1692,7 @@ except Exception as e:
                                 last_hc_err += f"\n--- Container Log Tail ---\n{cont_logs}"
                             break
                     elif not SafeProcessLifecycleManager.is_pid_active(proc_rec.pid):
-                        last_hc_err = f"Process (PID {proc_rec.pid}) terminated unexpectedly before becoming healthy"
+                        last_hc_err = f"Process (PID {proc_rec.pid}) exited unexpectedly before becoming healthy"
                         break
 
                     try:
@@ -1750,7 +1750,7 @@ except Exception as e:
                 if last_hc_err:
                     fail_msg = f"{fail_msg}: {last_hc_err}"
                 if log_tail:
-                    fail_msg += f"\n--- Process Log Tail ---\n{log_tail}"
+                    fail_msg += f"\n--- Process Log Tail (last 20 lines) ---\n{log_tail}"
 
                 return {
                     "job_id": job_id,

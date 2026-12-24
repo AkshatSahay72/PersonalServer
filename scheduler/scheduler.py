@@ -504,7 +504,7 @@ class ResourceScheduler:
             norm_supp = {normalize_architecture(a) for a in supp_archs if a}
             norm_node = normalize_architecture(node_raw_arch)
             if norm_node and norm_supp and norm_node not in norm_supp:
-                return False, f"{REJECTION_UNSUPPORTED_ARCHITECTURE}: Workload does not support node architecture '{node_raw_arch}'"
+                return False, "Image does not support this node architecture."
 
         req_platform = reqs.get("platform")
         if req_platform and node.get("platform", "").lower() != req_platform.lower():

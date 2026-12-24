@@ -388,6 +388,7 @@ CMD ["python", "app.py"]
         import router.app_router as ar
         orig_load_apps = ar.load_apps_registry
         orig_load_nodes = ar.load_nodes_registry
+        orig_resolve = ar.resolve_leader_gateway
 
         test_apps = {
             "apps": {
@@ -419,6 +420,7 @@ CMD ["python", "app.py"]
 
         ar.load_apps_registry = lambda: test_apps
         ar.load_nodes_registry = lambda: test_nodes
+        ar.resolve_leader_gateway = lambda nodes_db=None: (True, None, "LOCAL_LEADER")
 
         try:
             base_url = f"http://127.0.0.1:{port}"
@@ -471,6 +473,7 @@ CMD ["python", "app.py"]
         finally:
             ar.load_apps_registry = orig_load_apps
             ar.load_nodes_registry = orig_load_nodes
+            ar.resolve_leader_gateway = orig_resolve
 
     # --------------------------------------------------------------------------
     # 11. Image Caching / Reuse

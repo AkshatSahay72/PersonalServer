@@ -687,50 +687,79 @@ class RouterHTTPHandler(BaseHTTPRequestHandler):
             return True
 
         if route_rec.get("target_type") == "proxy_url":
-            if method in ("GET", "HEAD") and route_rec.get("mode") == "path":
-                rp = str(route_rec.get("path") or "").rstrip("/")
-                if rp and path == rp:
-                    loc = f"{rp}/" + (f"?{query_str}" if query_str else "")
-                    self.send_response(308)
-                    self.send_header("Location", loc)
-                    self.send_header("Content-Length", "0")
-                    self.end_headers()
-                    return True
+            rp = str(route_rec.get("path") or "").rstrip("/")
+            is_path_mode = (route_rec.get("mode") == "path" and bool(rp))
+            if method in ("GET", "HEAD") and is_path_mode and path == rp:
+                loc = f"{rp}/" + (f"?{query_str}" if query_str else "")
+                self.send_response(308)
+                self.send_header("Location", loc)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return True
             base = str(route_rec.get("redirect_url") or "").rstrip("/")
             suffix = rem_path if (rem_path and rem_path != "/") else ""
             target_url = f"{base}{suffix}"
             if query_str:
                 target_url += f"?{query_str}"
             parsed_tgt = urllib.parse.urlparse(target_url)
-            headers = {k: v for k, v in self.headers.items() if k.lower() not in SENSITIVE_HEADERS_TO_STRIP and k.lower() not in ("host", "accept-encoding")}
+            headers = {
+                k: v for k, v in self.headers.items()
+                if k.lower() not in SENSITIVE_HEADERS_TO_STRIP and k.lower() not in ("host", "accept-encoding")
+            }
             headers["Host"] = parsed_tgt.netloc
+
+            def _send_proxied_response(status_code: int, resp_headers: list, resp_body: bytes):
+                ct_val = ""
+                for hk, hv in resp_headers:
+                    if hk.lower() == "content-type":
+                        ct_val = hv
+                        break
+                if (not ct_val or "octet-stream" in ct_val.lower()) and parsed_tgt.path.lower().endswith((".css", ".js", ".mjs", ".svg")):
+                    ct_val = guess_static_mime(parsed_tgt.path)
+                if is_path_mode and resp_body and "text/html" in ct_val.lower():
+                    try:
+                        html_txt = resp_body.decode("utf-8", errors="replace")
+                        html_txt = re.sub(
+                            r'(?i)(\b(?:href|src|action)=["\'])/(?!/)',
+                            rf'\1{rp}/',
+                            html_txt,
+                        )
+                        html_txt = html_txt.replace(f"{rp}{rp}/", f"{rp}/")
+                        resp_body = html_txt.encode("utf-8")
+                    except Exception:
+                        pass
+                self.send_response(status_code)
+                sent_ct = False
+                for hk, hv in resp_headers:
+                    hkl = hk.lower()
+                    if hkl in ("transfer-encoding", "connection", "content-encoding", "content-length"):
+                        continue
+                    if hkl == "content-type":
+                        self.send_header("Content-Type", ct_val or hv)
+                        sent_ct = True
+                    else:
+                        self.send_header(hk, hv)
+                if not sent_ct and ct_val:
+                    self.send_header("Content-Type", ct_val)
+                self.send_header("Content-Length", str(len(resp_body)))
+                self.end_headers()
+                if method != "HEAD" and resp_body:
+                    self.wfile.write(resp_body)
+
             content_len = int(self.headers.get("Content-Length", 0))
             body_bytes = self.rfile.read(content_len) if content_len > 0 else None
             try:
                 req = urllib.request.Request(target_url, data=body_bytes, headers=headers, method=method)
                 with PROXY_OPENER.open(req, timeout=DEFAULT_PROXY_TIMEOUT) as response:
-                    self.send_response(response.status)
-                    for hdr_key, hdr_val in response.headers.items():
-                        if hdr_key.lower() in ("transfer-encoding", "connection", "content-encoding"):
-                            continue
-                        self.send_header(hdr_key, hdr_val)
-                    self.end_headers()
-                    if method != "HEAD":
-                        shutil.copyfileobj(response, self.wfile, length=64 * 1024)
+                    resp_body = b"" if method == "HEAD" else response.read()
+                    _send_proxied_response(response.status, list(response.headers.items()), resp_body)
             except urllib.error.HTTPError as e:
-                err_body = e.read()
-                self.send_response(e.code)
-                for hdr_key, hdr_val in e.headers.items():
-                    if hdr_key.lower() in ("transfer-encoding", "connection", "content-encoding"):
-                        continue
-                    self.send_header(hdr_key, hdr_val)
-                self.end_headers()
-                if method != "HEAD":
-                    self.wfile.write(err_body)
+                err_body = b"" if method == "HEAD" else e.read()
+                _send_proxied_response(e.code, list(e.headers.items()), err_body)
             except urllib.error.URLError as e:
                 if "unknown url type: https" in str(e).lower() and shutil.which("curl"):
                     import subprocess
-                    cmd = ["curl", "-sS", "-D", "-", "-X", method, "--max-time", str(DEFAULT_PROXY_TIMEOUT)]
+                    cmd = ["curl", "--http1.1", "--compressed", "-sS", "-D", "-", "-X", method, "--max-time", str(DEFAULT_PROXY_TIMEOUT)]
                     for hk, hv in headers.items():
                         cmd.extend(["-H", f"{hk}: {hv}"])
                     if body_bytes is not None:
@@ -741,24 +770,20 @@ class RouterHTTPHandler(BaseHTTPRequestHandler):
                     sep = b"\r\n\r\n" if b"\r\n\r\n" in raw_out else b"\n\n"
                     if proc.returncode == 0 and sep in raw_out:
                         hdr_block, resp_body = raw_out.split(sep, 1)
-                        while b"\r\n\r\n" in resp_body and hdr_block.startswith(b"HTTP/1.1 100"):
-                            hdr_block, resp_body = resp_body.split(b"\r\n\r\n", 1)
+                        while sep in resp_body and re.match(rb"^HTTP/[\d.]+\s+1\d\d\b", hdr_block):
+                            hdr_block, resp_body = resp_body.split(sep, 1)
                         hdr_lines = hdr_block.decode("iso-8859-1", errors="replace").splitlines()
                         status_code = 200
                         if hdr_lines:
                             parts = hdr_lines[0].split()
                             if len(parts) >= 2 and parts[1].isdigit():
                                 status_code = int(parts[1])
-                        self.send_response(status_code)
+                        parsed_headers = []
                         for line in hdr_lines[1:]:
                             if ":" in line:
                                 hk, hv = line.split(":", 1)
-                                if hk.strip().lower() in ("transfer-encoding", "connection", "content-encoding"):
-                                    continue
-                                self.send_header(hk.strip(), hv.strip())
-                        self.end_headers()
-                        if method != "HEAD":
-                            self.wfile.write(resp_body)
+                                parsed_headers.append((hk.strip(), hv.strip()))
+                        _send_proxied_response(status_code, parsed_headers, b"" if method == "HEAD" else resp_body)
                         return True
                 self.send_json_response(502, {"error": f"Upstream URL unreachable: {e}", "status": 502})
             except Exception as e:
