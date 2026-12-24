@@ -133,9 +133,9 @@ public class AlertsNotifier {
             int code = conn.getResponseCode();
 
             if (code == 302 || code == 303 || code == 401 || code == 403) {
-                prefs.edit().putString(KEY_LAST_CHECK, nowStr).putString(KEY_LAST_ERROR, "Session expired — please sign in again.").apply();
+                prefs.edit().putString(KEY_LAST_CHECK, nowStr).putString(KEY_LAST_ERROR, "Session expired (HTTP " + code + ") — tap Re-sign in.").apply();
                 if (!prefs.getBoolean(KEY_AUTH_NOTIFIED, false)) {
-                    notifyUser(1001, "PersonalServer: Sign-in expired", "Open the app to sign in again via Cloudflare Access.");
+                    notifyUser(1001, "PersonalServer: Sign-in expired", "Open the app and tap Re-sign in.");
                     prefs.edit().putBoolean(KEY_AUTH_NOTIFIED, true).apply();
                 }
                 return "auth_expired";

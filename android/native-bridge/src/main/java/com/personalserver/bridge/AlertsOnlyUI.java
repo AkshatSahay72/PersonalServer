@@ -110,7 +110,12 @@ public class AlertsOnlyUI {
         wv.setWebViewClient(new WebViewClient() {
             @Override
             public void onPageFinished(WebView view, String url) {
-                String cookie = CookieManager.getInstance().getCookie("https://server.akshatsahay.in/");
+                if (url == null || !url.startsWith("https://server.akshatsahay.in/")) {
+                    return;
+                }
+                CookieManager cm = CookieManager.getInstance();
+                cm.flush();
+                String cookie = cm.getCookie("https://server.akshatsahay.in/");
                 if (cookie != null && cookie.contains("CF_Authorization=")) {
                     notifier.setCookie(cookie);
                     showMainScreen();
@@ -208,7 +213,12 @@ public class AlertsOnlyUI {
         Button tabFix = makeBtn("Fixes", false);
         tabW.setOnClickListener(v -> { showingLogins = false; renderCached(); });
         tabL.setOnClickListener(v -> { showingLogins = true; renderCached(); });
-        tabAuth.setOnClickListener(v -> { notifier.clearSession(); showSignInWebView(); });
+        tabAuth.setOnClickListener(v -> {
+            notifier.clearSession();
+            CookieManager.getInstance().removeAllCookies(null);
+            CookieManager.getInstance().flush();
+            showSignInWebView();
+        });
         tabFix.setOnClickListener(v -> showRemoteFixesDialog());
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.rightMargin = dp(6);
@@ -234,7 +244,7 @@ public class AlertsOnlyUI {
         Executors.newSingleThreadExecutor().execute(() -> {
             String res = notifier.pollOnce();
             activity.runOnUiThread(() -> {
-                if ("auth_expired".equals(res) || "auth_required".equals(res)) {
+                if ("auth_required".equals(res)) {
                     showSignInWebView();
                 } else {
                     renderCached();
