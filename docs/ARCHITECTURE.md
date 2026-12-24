@@ -2,7 +2,7 @@
 
 **Version:** 1.0.0  
 **Status:** Authoritative Architectural Reference  
-**Last Updated:** November 15, 2026  
+**Last Updated:** December 11, 2026  
 
 ---
 
@@ -13,7 +13,7 @@ PersonalServer unites heterogeneous personal devices into a resilient, unprivile
 ```mermaid
 flowchart TD
     subgraph Public Ingress Plane
-        CF["Cloudflare Zero Trust Access<br/>(Identity Verification)"] --> CFT["Cloudflare Tunnel<br/>(server.akshatsahay.space)"]
+        CF["Cloudflare Zero Trust Access<br/>(Identity Verification)"] --> CFT["Cloudflare Tunnel<br/>(server.akshatsahay.in)"]
         CFT --> ROUTER["Reverse Proxy Router<br/>(:8088 / :8080)"]
     end
 
@@ -22,7 +22,7 @@ flowchart TD
         CTRL <-->|Lease Consensus & State Sync| STANDBY["Standby Controller (Realme 5 Pro - Gujarat)<br/>(:8000)"]
         CTRL -->|Dispatches Workloads / Telemetry| WORKER["Compute Worker (Realme 5 Pro)<br/>Node Agent (:8000)"]
         CTRL -->|Direct Video Proxy / API| EXP_NODE["Experimental CCTV Node (Vivo V2334 - Punjab)<br/>Node API (:8080)"]
-        DEV["Dev Workstation (Windows 11)<br/>Build Worker (:8000)"] <--> CTRL
+        DEV["Windows 11 Laptop (aki-loq)<br/>On-Demand Heavy-Compute & Build Worker (100.120.251.42)"] <--> CTRL
     end
 
     subgraph Android Node Architecture (Vivo V2334)

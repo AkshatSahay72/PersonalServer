@@ -98,21 +98,27 @@ PersonalServer/
 
 ## 4. Current Milestone Priorities
 
-1. **M0 — Project Intelligence & Documentation Foundation:**
-   - Establish `AGENTS.md`, `.agent/rules/`, `.agent/workflows/`, and `docs/`.
-   - Lock in requirements from the user interview.
+1. **M0 — Project Intelligence & Documentation Foundation (Completed):**
+   - Established `AGENTS.md`, `.agent/rules/`, `.agent/workflows/`, and `docs/`.
 2. **M1 — CCTV & Camera Dashboard Integration (Completed & Stabilized on V2334):**
-   - Embed live 720p/480p Camera2 video feed and controls directly into the central Operations Dashboard (`server.akshatsahay.space` / `:8080`).
-   - Integrated front/rear camera flip, strict on-demand auto-release, and real-time telemetry overlay.
-3. **M3 — Node Health, Thermal Protection & Auto-Recovery (Completed):**
-   - Enforce active battery thermal throttling (> 42°C) and background process resurrection.
-   - Guard mobile hardware longevity and self-healing across nodes before multi-device rollout.
-4. **M4 — Deployment Pipeline Fixes (Current Focus):**
+   - Embedded live 720p/480p Camera2 video feed and controls directly into central Operations Dashboard (`:8080`).
+3. **M3A — Storage Engine Evolution & Process Hygiene (Immediate Active Priority):**
+   - Register missing test in `scripts/run_tests.py` (restore 100% green test pass rate).
+   - Enforce bounded 5MB log rotation across all daemons (prevent disk full `ENOSPC`).
+   - Migrate stores (`nodes`, `jobs`, `apps`, `leases`) to built-in `sqlite3` WAL mode (ADR-008).
+   - Switch HA consensus leases in `ha_manager.py` to `time.monotonic()`.
+4. **M2 — Cross-Device Gujarat Rollout & Free Vivo V2334 (Fast-Tracked Priority):**
+   - Deploy finalized Native Bridge APK v1.1.0 to Gujarat nodes (Vivo Y31, Realme 5 Pro).
+   - Hand over master controller lease to Vivo Y31 and standby to Realme 5 Pro over Tailscale.
+   - Decommission and unenroll Vivo V2334 from cluster duty, freeing the user's personal daily phone!
+5. **M3B — Cluster Observability & Staggered Maintenance:**
+   - Embed dedicated "Maintenance & Logs" tab in Operations Console (separate audit and error logs).
+   - Configure >= 2-hour staggered maintenance cron with 10s dynamic role benchmarking.
+6. **M4 — Deployment Pipeline Fixes:**
    - Reconfigure and resolve application deployment bugs in `controller/deployment_manager.py`.
-   - Ensure clean atomic rollbacks when health checks fail across multi-runtime applications.
-5. **M2 — Cross-Device APK Stabilization & Multi-Node Rollout:**
-   - Deploy and physically validate unified Native Bridge APK v1.0.9 on Gujarat nodes (Vivo Y31, Realme 5 Pro).
-   - Cross-verify Android 11 vs Android 16 platform differences after health & deployment systems are solid.
+   - Leverage SQLite transactions for atomic rollbacks when health checks fail.
+7. **M5 — Future Hardware Expansion (Raspberry Pi 5 / SLMs):**
+   - Onboard Raspberry Pi 5 with Ethernet + UPS as central high-availability cluster anchor.
 
 ---
 

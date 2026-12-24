@@ -1,9 +1,10 @@
 # PersonalServer — Current System Status & Verification Baseline
 
-**Document Version:** 1.0.0  
-**Verification Date:** November 15, 2026  
-**Active Worktree:** `_worktrees/e07-camera-audio-streaming`  
-**Git Branch:** `feature/e07-camera-audio-streaming` (Commit `8c0e152`)  
+**Document Version:** 1.2.0  
+**Verification Date:** December 24, 2026  
+**Active Branch:** `development` / `main`  
+
+> **Dec 24, 2026 Snapshot:** 3-node HA quorum (**Vivo Y31**, **Realme 5 Pro**, **Mint Laptop / HP 14s** on `/mnt/DATA`) independent of Vivo V2334 · Fixed Tailscale ADB `:5555` (`scripts/adb_remote.py`) · Failsafe v2 (`start.sh` manages `controller.py` & `sshd`, Mint `ps-watchdog.timer` 30s + `Linger=yes` + `HandleLidSwitch=ignore`, Android `Termux:Boot` + 60s `ps-android-watchdog`, `RecoveryCoordinator` 15s cooldown) · Live Call WebSocket stability (`7796741`) · Hardware Phases 1–3 & Spatial Stages 1–2 + 2D Room Map implemented and verified (UI archived at `1658474`, zero background resource use).
 
 ---
 
@@ -14,7 +15,7 @@
 | **`server-v2334-a531`** | Vivo V2334 | Android 16 (API 36), ARM64 | Punjab (Local) | Experimental CCTV & Sensor Node | `100.113.234.61:8080` | **ONLINE (HTTP 200)** — Node API PID 21659, Worker PID 21834 |
 | **`server-y31-b842`** | Vivo Y31 | Android 11 (API 30), ARM64 | Gujarat (Remote) | Active Leader Controller | `100.85.108.5:8000` | **ONLINE** — Leader Lease Active |
 | **`server-r5p-c913`** | Realme 5 Pro | Android 11 (API 30), ARM64 | Gujarat (Remote) | Standby Controller & Worker | `100.73.52.72:8000` | **ONLINE** — Standby Replicating |
-| **`server-win-dev`** | Windows 11 PC | Windows 11 x86_64 | Punjab (Local) | On-Demand Build Worker | `100.64.1.1` | **AVAILABLE** |
+| **`server-win-dev`** (`aki-loq`) | Windows 11 Laptop | Windows 11 x86_64 | Punjab (Local) | On-Demand Heavy-Compute, Build & Docker Worker | `100.120.251.42` | **ONLINE (Tailscale)** |
 
 ---
 
@@ -80,7 +81,17 @@ Implemented, compiled, and physically verified on November 17, 2026:
 
 ---
 
+### 3.6 December 2026 Upgrades: WebSocket Live Call, Protected Sharing & `akshatsahay.in`
+Implemented and verified in December 2026 (`4e25141` through `639a2f1`):
+- **WebSocket Multiplexed Live Call (`common/ws_protocol.py`):** Pure-stdlib RFC 6455 WebSocket endpoint (`/api/nodes/<id>/live-call/ws`) multiplexing `0x01` JPEG video, `0x02`/`0x03` PCM audio, and JSON controls; fixed `429` polling storms, added 250% Listen Boost + speaker volume, 24h CCTV timeout, media socket reconnect, and CPU-fallback thermal thresholds (`62°C / 70°C / 55°C`).
+- **Storage, Previews & PIN Sharing (`shared_folder.html`, `storage.js`, `app.py`):** Centered shared folder explorer matching Storage UI, optional 4–18 char PIN/password protection, gallery-style prev/next navigation, live H.264 FFmpeg video transcode fallback, and `.docx`/`.pptx`/`.xlsx`/`.ipynb`/archive previewers.
+- **Primary Domain Migration (`639a2f1`):** Updated `config/platform.yaml`, fallbacks, and `tests/unit/test_platform_config.py` from `akshatsahay.space` to **`akshatsahay.in`** (`33 passed in 1.46s`).
+
+---
+
 ## 4. Known Gaps & In-Flight Priorities
 
-1. **Application Deployment Subsystem (M4):** Resolve application deployment lifecycle issues in `controller/deployment_manager.py` and verify multi-runtime rollbacks.
-2. **Gujarat Multi-Node Rollout (M2):** Deploy finalized Native Bridge APK v1.1.0 to Gujarat cluster nodes (Vivo Y31 and Realme 5 Pro).
+1. **Domain & Route Management UI (M6 — Top Priority):** Add a "Domains" tab in the Operations Console and dynamic `Host`/path routing in `router/` (`something.akshatsahay.in`, `akshatsahay.in/hello`) with Cloudflare as the core namespace.
+2. **Storage Engine & Process Hygiene (M3A):** Complete SQLite WAL migration, bounded 5MB log rotation, monotonic HA consensus timers, and `run_tests.py` sync.
+3. **Gujarat Multi-Node Rollout (M2 — Scheduled After Dec 24):** Updated Native Bridge APK (`PersonalServerNativeBridge-debug.apk` with `FLASH_MODE_TORCH` + loudspeaker `USAGE_MEDIA` routing) is staged on Vivo Y31 (`~/PersonalServer/`); physical APK install on Vivo Y31/Realme 5 Pro and Vivo V2334 unenrollment will run after Dec 24. Meanwhile, server/cluster features continue via SSH (`sshd`).
+4. **Application Deployment Subsystem (M4):** Resolve application deployment lifecycle issues in `controller/deployment_manager.py` and verify multi-runtime rollbacks.

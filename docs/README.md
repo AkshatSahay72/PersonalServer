@@ -81,5 +81,5 @@ Authoritative architectural specifications governing cluster contracts:
 The operational cluster runs in a dedicated physical topology:
 - **Primary Controller / Leader**: Vivo Y31 (Android Termux) — `100.85.108.5:8000`
 - **Compute Worker / Standby Controller**: Realme 5 Pro (Android Termux) — `100.73.52.72:8000`
-- **On-Demand Build Worker**: Windows 11 Workstation — `100.64.1.1`
-- **Ingress**: Cloudflare Tunnel routing public domains (`akshatsahay.space`, `server.akshatsahay.space`) directly to the cluster.
+- **On-Demand Heavy-Compute / Build Worker**: Windows 11 Laptop (`aki-loq`, x86_64) — `100.120.251.42`
+- **Ingress**: Cloudflare Tunnel routing public domains (`akshatsahay.in`, `server.akshatsahay.in`, `api.akshatsahay.in`) directly to the cluster.

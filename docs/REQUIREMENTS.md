@@ -39,8 +39,11 @@ This matrix maps all functional and operational requirements to their milestone,
 | **FAIL-001** | Active remediation via `scripts/doctor.sh fix` | P0 | M3 | `scripts/doctor.sh`, `scripts/doctor.py` | Automated repair integration test | **In Progress** |
 | **FAIL-002** | Zero-touch Tailscale toggle via Accessibility Service | P0 | M3 | `TailscaleRecoveryManager.java`, `TailscaleAccessibilityService.java` | View ID toggle simulation | **In Progress** |
 | **FAIL-003** | Bounded 5MB log rotation across all daemons | P1 | M3 | `services/node-api/app.py`, `agent/node-agent.py` | Log overflow test | **Scheduled** |
-| **FAIL-004** | Multi-process store concurrency via `fcntl.flock` | P0 | M3 | `controller/stores/base.py` | Parallel process write collision test | **Scheduled** |
+| **FAIL-004** | SQLite WAL mode storage engine migration | P0 | M3 | `controller/stores/sqlite_store.py` | Multi-process concurrent write test | **Scheduled** |
 | **FAIL-005** | HA monotonic clock lease validity (`time.monotonic`) | P0 | M3 | `config/ha_manager.py` | Simulated clock jump test | **Scheduled** |
+| **FAIL-006** | Staggered maintenance schedule (>= 2hr gap) | P1 | M3 | `scripts/maintenance.sh`, `.agent/workflows/` | Automated cron schedule audit | **Scheduled** |
+| **FAIL-007** | Dynamic capability & benchmark profiling | P1 | M3 | `agent/benchmark.py`, `node-agent.py` | Benchmark test execution | **Scheduled** |
+| **FAIL-008** | Dashboard Maintenance, Logs & Error Viewer tab | P1 | M3 | `services/node-api/static/`, `app.js` | UI tab inspection & log rendering | **Scheduled** |
 
 ---
 

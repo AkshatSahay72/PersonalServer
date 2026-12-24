@@ -214,3 +214,40 @@ When invoked with `--save-report` (or during recovery), sanitized timestamped re
      Open the Tailscale app on your phone screen and tap Connect.
 =================================================================
 ```
+
+---
+
+## 11. Staggered Rolling Maintenance & Centralized Updates
+
+### 11.1 The Staggered Execution Strategy (Zero Simultaneous Outage)
+Running automated daily maintenance, git updates, or service restarts on all cluster nodes at the exact same hour risks taking down the entire cluster at once. 
+
+To guarantee high availability:
+- **Dedicated Time Slots:** Each node executes its daily maintenance window at a distinct, staggered time during low-traffic hours (03:00 to 05:00).
+- **Canary-First Deployment:** Experimental/worker nodes (Vivo V2334 in Punjab) execute first. The Standby node (Realme 5 Pro) runs next. The Active Controller (Vivo Y31 in Gujarat) **always updates last**, ensuring a fully-verified standby node is ready to assume consensus if the master restarts.
+- **Schedule:**
+  - `03:00` — **`server-v2334-a531`** (Punjab Canary / CCTV)
+  - `03:45` — **`server-r5p-c913`** (Gujarat Standby Controller & Worker)
+  - `04:30` — **`server-y31-b842`** (Gujarat Active Master Controller)
+
+### 11.2 Centralized One-Touch Updates (`main` Branch)
+To keep the cluster synchronized without logging into each phone via SSH:
+1. Production code always tracks verified commits on the **`main`** branch.
+2. The centralized update runner triggers rolling updates sequentially:
+   ```bash
+   # Check update status across all nodes from Controller
+   python controller/cli.py cluster check-updates
+
+   # Trigger rolling update across cluster (staggered sequentially)
+   python controller/cli.py cluster rolling-update --branch main --wait-between 180
+   ```
+3. Each node executes `git fetch && git pull origin main`, checks test/syntax validity, runs `scripts/doctor.sh fix`, and rolls back via `git reset --hard` if the post-update health check fails.
+
+### 11.3 Maintenance Audit Logging
+All maintenance routines append a detailed audit trail to `storage/logs/maintenance.log` and report summary telemetry back to the controller:
+- **Timestamp & Node ID**
+- **Log cleanup statistics** (MB reclaimed by log rotation/truncation)
+- **Git revision changes** (previous commit SHA -> new commit SHA)
+- **Doctor fix actions** (stale PIDs purged, dead daemons resurrected)
+- **Post-check verification status** (HTTP 200, Tailscale ping, consensus status)
+

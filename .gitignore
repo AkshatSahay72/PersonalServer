@@ -1,6 +1,7 @@
 # Local node configuration
 config/node.json
 config/node.conf
+config/adb_nodes.json
 config/controller.json
 config/network.json
 config/services.json

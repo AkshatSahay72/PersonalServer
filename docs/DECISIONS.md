@@ -65,3 +65,13 @@ This document records the foundational architectural decisions governing Persona
 - **Context:** Onboarding heterogeneous devices previously required disparate, platform-specific manual setup instructions.
 - **Decision:** Implement a unified, modular bootstrapper in `bootstrap/` (`detect.sh`, `dependencies.sh`, `install.sh`, `configure.sh`, `uninstall.sh`) capable of auto-detecting the environment (Termux vs. Debian/Ubuntu vs. Raspberry Pi) and configuring the node with zero manual configuration.
 - **Tradeoffs:** Requires testing across multiple shell environments, but enables one-command node onboarding.
+
+---
+
+## ADR-008: Storage Engine Evolution from Atomic JSON to Standard Library SQLite (WAL Mode)
+- **Date:** November 2026
+- **Status:** **Accepted**
+- **Context:** Atomic read-modify-write JSON files require custom in-memory and OS-level file locks (`fcntl.flock`), manual corruption recovery from `*.bak` files, and risk silent data loss when external processes (`controller/cli.py`, `scripts/doctor.py`) write simultaneously with `controller.py`.
+- **Decision:** Migrate all core persistent state stores (`nodes`, `jobs`, `apps`, `leases`) to the **Python standard library `sqlite3`** module operating in **WAL (Write-Ahead Logging) mode** (`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;`).
+- **Pillar Alignment:** Perfectly adheres to Pillar 2 (Zero External Runtime Dependencies) because `sqlite3` is compiled into Python by default. Requires zero external pip packages, zero database server daemons, and minimal RAM footprint.
+- **Tradeoffs:** Requires transitioning from key-value dictionaries to structured SQL table schemas, but delivers native multi-process ACID transactions, eliminates file write collisions, provides instant indexing, and eliminates file corruption risks.
