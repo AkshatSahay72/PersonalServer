@@ -240,8 +240,8 @@ class HardwareMixin:
                 return True
             try:
                 import os as _os
-                from config.node_telemetry import get_system_info
-                sys_info = get_system_info() or {}
+                from config.node_telemetry import collect_comprehensive_telemetry
+                sys_info = collect_comprehensive_telemetry() or {}
                 is_android = _os.path.exists("/data/data/com.termux") or _os.path.exists("/system/build.prop")
                 payload = {
                     "is_android": is_android,
