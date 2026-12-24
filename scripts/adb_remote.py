@@ -1,0 +1,257 @@
+#!/usr/bin/env python3
+"""Remote Tailscale ADB helper for PersonalServer Android nodes.
+
+Works on Windows, Linux, and Termux with Python 3.9+ stdlib only.
+Helps pair, pin TCP port 5555, reconnect, check status, and apply
+background-stability exemptions over Tailscale.
+"""
+
+import argparse
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+CONFIG_PATH = REPO_ROOT / "config" / "adb_nodes.json"
+DEFAULT_ADB_PORT = 5555
+
+
+def find_adb() -> str:
+    """Locate adb executable on PATH or standard Android SDK location."""
+    adb = shutil.which("adb")
+    if adb:
+        return adb
+    local_app_data = os.environ.get("LOCALAPPDATA", "")
+    if local_app_data:
+        candidate = Path(local_app_data) / "Android" / "Sdk" / "platform-tools" / "adb.exe"
+        if candidate.is_file():
+            return str(candidate)
+    raise FileNotFoundError(
+        "adb not found. Install android-tools (Termux/Linux) or Android SDK platform-tools (Windows)."
+    )
+
+
+def load_nodes() -> Dict[str, dict]:
+    if not CONFIG_PATH.is_file():
+        return {}
+    try:
+        data = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+        return data.get("nodes", {}) if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def save_nodes(nodes: Dict[str, dict]) -> None:
+    CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
+    payload = {"version": 1, "nodes": nodes}
+    CONFIG_PATH.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+
+
+def tcp_open(host: str, port: int, timeout: float = 2.0) -> bool:
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def run_adb(adb: str, args: List[str], timeout: int = 20) -> Tuple[int, str, str]:
+    proc = subprocess.run(
+        [adb] + args,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+    )
+    return proc.returncode, proc.stdout.strip(), proc.stderr.strip()
+
+
+def resolve_target(target: str, nodes: Dict[str, dict], default_port: int) -> Tuple[str, int]:
+    """Resolve alias, ip, or ip:port into (ip, port)."""
+    if ":" in target:
+        host, port_str = target.rsplit(":", 1)
+        return host.strip(), int(port_str.strip())
+    for key, info in nodes.items():
+        if key == target or info.get("name", "").lower() == target.lower() or info.get("ip") == target:
+            return info["ip"], int(info.get("port", default_port))
+    return target.strip(), default_port
+
+
+def cmd_status(adb: str, _args: argparse.Namespace) -> int:
+    nodes = load_nodes()
+    if nodes:
+        print("Configured Android ADB nodes:")
+        for key, info in nodes.items():
+            ip = info.get("ip", "")
+            port = int(info.get("port", DEFAULT_ADB_PORT))
+            reachable = tcp_open(ip, port)
+            state = "OPEN" if reachable else "CLOSED"
+            print(f"  - {info.get('name', key):16s} {ip}:{port}  [{state}]")
+    else:
+        print(f"No nodes configured in {CONFIG_PATH}. Run 'add' or 'connect <ip>'.")
+
+    rc, out, err = run_adb(adb, ["devices", "-l"])
+    print("\nActive adb devices:")
+    print(out or err or "(none)")
+    return rc
+
+
+def cmd_add(args: argparse.Namespace) -> int:
+    nodes = load_nodes()
+    nodes[args.alias] = {
+        "name": args.name or args.alias,
+        "ip": args.ip,
+        "port": args.port,
+    }
+    save_nodes(nodes)
+    print(f"Saved {args.alias} -> {args.ip}:{args.port} in {CONFIG_PATH}")
+    return 0
+
+
+def cmd_connect(adb: str, args: argparse.Namespace) -> int:
+    nodes = load_nodes()
+    targets = [args.target] if args.target else list(nodes.keys())
+    if not targets:
+        print("No target specified and no nodes configured.", file=sys.stderr)
+        return 1
+
+    overall = 0
+    for target in targets:
+        ip, port = resolve_target(target, nodes, args.port)
+        endpoint = f"{ip}:{port}"
+        rc, out, err = run_adb(adb, ["connect", endpoint])
+        msg = out or err
+        print(f"[{endpoint}] {msg}")
+        if rc != 0 or "failed" in msg.lower() or "cannot" in msg.lower():
+            overall = 1
+    return overall
+
+
+def cmd_pair(adb: str, args: argparse.Namespace) -> int:
+    pair_endpoint = f"{args.ip}:{args.pair_port}"
+    rc, out, err = run_adb(adb, ["pair", pair_endpoint, args.code])
+    print(f"pair {pair_endpoint}: {out or err}")
+    if rc != 0:
+        return rc
+
+    if args.connect_port:
+        connect_ep = f"{args.ip}:{args.connect_port}"
+        rc, out, err = run_adb(adb, ["connect", connect_ep])
+        print(f"connect {connect_ep}: {out or err}")
+        if rc == 0 and args.pin:
+            return pin_endpoint(adb, connect_ep, DEFAULT_ADB_PORT)
+    return 0
+
+
+def pin_endpoint(adb: str, endpoint: str, target_port: int) -> int:
+    run_adb(adb, ["connect", endpoint])
+    rc, out, err = run_adb(adb, ["-s", endpoint, "tcpip", str(target_port)])
+    print(f"tcpip {target_port}: {out or err}")
+    if rc != 0:
+        return rc
+    time.sleep(2)
+    ip = endpoint.rsplit(":", 1)[0]
+    new_ep = f"{ip}:{target_port}"
+    rc, out, err = run_adb(adb, ["connect", new_ep])
+    print(f"connect {new_ep}: {out or err}")
+    return rc
+
+
+def cmd_pin(adb: str, args: argparse.Namespace) -> int:
+    nodes = load_nodes()
+    ip, port = resolve_target(args.target, nodes, args.port)
+    return pin_endpoint(adb, f"{ip}:{port}", args.port)
+
+
+def cmd_harden(adb: str, args: argparse.Namespace) -> int:
+    nodes = load_nodes()
+    ip, port = resolve_target(args.target, nodes, DEFAULT_ADB_PORT)
+    ep = f"{ip}:{port}"
+    run_adb(adb, ["connect", ep])
+
+    commands = [
+        "dumpsys deviceidle whitelist +com.personalserver.bridge",
+        "dumpsys deviceidle whitelist +com.termux",
+        "dumpsys deviceidle whitelist +com.termux.boot",
+        "appops set com.personalserver.bridge RUN_IN_BACKGROUND allow",
+        "appops set com.personalserver.bridge RUN_ANY_IN_BACKGROUND allow",
+        "appops set com.personalserver.bridge SYSTEM_ALERT_WINDOW allow",
+        "appops set com.termux RUN_IN_BACKGROUND allow",
+        "appops set com.termux RUN_ANY_IN_BACKGROUND allow",
+        "settings put global adaptive_battery_management_enabled 0",
+        "settings put global app_standby_enabled 0",
+        "device_config set_sync_disabled_for_tests persistent",
+        "device_config put activity_manager max_phantom_processes 2147483647",
+        "settings put global settings_enable_monitor_phantom_procs false",
+        "settings put secure enabled_accessibility_services com.personalserver.bridge/.TailscaleAccessibilityService",
+        "settings put secure accessibility_enabled 1",
+    ]
+    overall = 0
+    for shell_cmd in commands:
+        rc, out, err = run_adb(adb, ["-s", ep, "shell", shell_cmd])
+        status = "OK" if rc == 0 else f"WARN({rc}): {err or out}"
+        print(f"  {status}  <- {shell_cmd}")
+        if rc != 0 and "com.termux.boot" not in shell_cmd:
+            overall = 1
+    return overall
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(description="Remote Tailscale ADB helper for PersonalServer")
+    sub = p.add_subparsers(dest="command", required=True)
+
+    sub.add_parser("status", help="Show configured nodes and active adb devices")
+
+    p_add = sub.add_parser("add", help="Save an Android node alias to config/adb_nodes.json")
+    p_add.add_argument("alias")
+    p_add.add_argument("ip")
+    p_add.add_argument("--port", type=int, default=DEFAULT_ADB_PORT)
+    p_add.add_argument("--name", default="")
+
+    p_conn = sub.add_parser("connect", help="Connect to one or all configured Android nodes")
+    p_conn.add_argument("target", nargs="?", default="")
+    p_conn.add_argument("--port", type=int, default=DEFAULT_ADB_PORT)
+
+    p_pair = sub.add_parser("pair", help="Pair over Tailscale Wireless Debugging")
+    p_pair.add_argument("ip")
+    p_pair.add_argument("pair_port", type=int)
+    p_pair.add_argument("code")
+    p_pair.add_argument("--connect-port", type=int, default=0)
+    p_pair.add_argument("--pin", action="store_true", help="Pin adbd to TCP port 5555 after connecting")
+
+    p_pin = sub.add_parser("pin", help="Pin adbd on a connected node to TCP port 5555")
+    p_pin.add_argument("target")
+    p_pin.add_argument("--port", type=int, default=DEFAULT_ADB_PORT)
+
+    p_hard = sub.add_parser("harden", help="Apply background/Doze/phantom-process/accessibility exemptions")
+    p_hard.add_argument("target")
+
+    return p
+
+
+def main() -> int:
+    args = build_parser().parse_args()
+    if args.command == "add":
+        return cmd_add(args)
+
+    adb = find_adb()
+    if args.command == "status":
+        return cmd_status(adb, args)
+    if args.command == "connect":
+        return cmd_connect(adb, args)
+    if args.command == "pair":
+        return cmd_pair(adb, args)
+    if args.command == "pin":
+        return cmd_pin(adb, args)
+    if args.command == "harden":
+        return cmd_harden(adb, args)
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
