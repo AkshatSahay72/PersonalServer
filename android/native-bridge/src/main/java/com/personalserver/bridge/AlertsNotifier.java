@@ -41,6 +41,7 @@ public class AlertsNotifier {
 
     private static final String PREFS_NAME = "PersonalServer_AlertsNotifier";
     private static final String KEY_COOKIE = "cf_cookie";
+    private static final String KEY_USER_AGENT = "cf_user_agent";
     private static final String KEY_SEEN = "seen_active_keys";
     private static final String KEY_LAST_CHECK = "last_check_str";
     private static final String KEY_LAST_ERROR = "last_error";
@@ -94,9 +95,27 @@ public class AlertsNotifier {
         } catch (Exception ignored) {}
     }
 
-    public String getCookie() { return prefs.getString(KEY_COOKIE, ""); }
+    public String getCookie() {
+        // Always prefer live CookieManager jar when available, fall back to persisted copy
+        try {
+            String live = android.webkit.CookieManager.getInstance().getCookie("https://server.akshatsahay.in/");
+            if (live != null && live.contains("CF_Authorization=")) {
+                prefs.edit().putString(KEY_COOKIE, live).apply();
+                return live;
+            }
+        } catch (Exception ignored) {}
+        return prefs.getString(KEY_COOKIE, "");
+    }
     public void setCookie(String cookie) {
         prefs.edit().putString(KEY_COOKIE, cookie == null ? "" : cookie).putBoolean(KEY_AUTH_NOTIFIED, false).apply();
+    }
+    public void setUserAgent(String ua) {
+        if (ua != null && !ua.isEmpty()) {
+            prefs.edit().putString(KEY_USER_AGENT, ua).apply();
+        }
+    }
+    public String getUserAgent() {
+        return prefs.getString(KEY_USER_AGENT, "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36");
     }
     public void clearSession() {
         prefs.edit().remove(KEY_COOKIE).remove(KEY_LAST_PAYLOAD).putBoolean(KEY_AUTH_NOTIFIED, false).apply();
@@ -129,11 +148,29 @@ public class AlertsNotifier {
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(10000);
             conn.setRequestProperty("Cookie", cookie);
-            conn.setRequestProperty("User-Agent", "PersonalServer-Bridge/1.1 AlertsOnly");
+            conn.setRequestProperty("User-Agent", getUserAgent());
+            conn.setRequestProperty("Accept", "application/json");
             int code = conn.getResponseCode();
 
             if (code == 302 || code == 303 || code == 401 || code == 403) {
-                prefs.edit().putString(KEY_LAST_CHECK, nowStr).putString(KEY_LAST_ERROR, "Session expired (HTTP " + code + ") — tap Re-sign in.").apply();
+                String detail = "";
+                try {
+                    java.io.InputStream es = conn.getErrorStream();
+                    if (es != null) {
+                        BufferedReader ebr = new BufferedReader(new InputStreamReader(es));
+                        StringBuilder esb = new StringBuilder();
+                        String eln;
+                        while ((eln = ebr.readLine()) != null && esb.length() < 200) esb.append(eln);
+                        ebr.close();
+                        String rawErr = esb.toString();
+                        if (rawErr.contains("error")) {
+                            JSONObject eo = new JSONObject(rawErr);
+                            detail = " (" + eo.optString("error", "") + ")";
+                        }
+                    }
+                } catch (Exception ignored) {}
+                String errMsg = "Session expired (HTTP " + code + ")" + detail + " — tap Re-sign in.";
+                prefs.edit().putString(KEY_LAST_CHECK, nowStr).putString(KEY_LAST_ERROR, errMsg).apply();
                 if (!prefs.getBoolean(KEY_AUTH_NOTIFIED, false)) {
                     notifyUser(1001, "PersonalServer: Sign-in expired", "Open the app and tap Re-sign in.");
                     prefs.edit().putBoolean(KEY_AUTH_NOTIFIED, true).apply();

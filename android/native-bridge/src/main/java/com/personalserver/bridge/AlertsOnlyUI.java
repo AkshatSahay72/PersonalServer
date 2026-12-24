@@ -106,11 +106,14 @@ public class AlertsOnlyUI {
         WebSettings ws = wv.getSettings();
         ws.setJavaScriptEnabled(true);
         ws.setDomStorageEnabled(true);
+        CookieManager.getInstance().setAcceptCookie(true);
+        CookieManager.getInstance().setAcceptThirdPartyCookies(wv, true);
+        notifier.setUserAgent(ws.getUserAgentString());
         wv.setBackgroundColor(BG_PAGE);
         wv.setWebViewClient(new WebViewClient() {
             @Override
             public void onPageFinished(WebView view, String url) {
-                if (url == null || !url.startsWith("https://server.akshatsahay.in/")) {
+                if (url == null || !url.startsWith("https://server.akshatsahay.in/api/mobile/alerts")) {
                     return;
                 }
                 CookieManager cm = CookieManager.getInstance();
