@@ -63,7 +63,7 @@ class HardwareMixin:
                 ws.close()
                 return True
 
-        audio_q = collections.deque(maxlen=20)
+        audio_q = collections.deque(maxlen=150)
         audio_ev = threading.Event()
 
         def _on_audio(pcm_bytes: bytes, sr: int, ch: int):

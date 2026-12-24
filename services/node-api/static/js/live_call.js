@@ -555,12 +555,27 @@ let liveCallAudioRingRead = 0;
 let liveCallAudioRingWrite = 0;
 let liveCallAudioRingCount = 0;
 let liveCallAudioPrebuffering = true;
+let liveCallAudioBufferSec = 5.0;
+
+try {
+  const savedDelay = Number(localStorage.getItem("ps_livecall_audio_buf") || 5.0);
+  if (savedDelay >= 1.0 && savedDelay <= 6.0) liveCallAudioBufferSec = savedDelay;
+} catch (_) {}
+
+window.updateAudioBufferDelay = function(secVal) {
+  const val = Math.max(1.0, Math.min(6.0, Number(secVal) || 5.0));
+  liveCallAudioBufferSec = val;
+  try { localStorage.setItem("ps_livecall_audio_buf", String(val)); } catch (_) {}
+  const lbl = document.getElementById("call-audio-delay-val");
+  if (lbl) lbl.textContent = `${val.toFixed(1)}s`;
+};
 
 function _ensureAudioRingPlayer() {
   if (!liveCallAudioPlayContext || liveCallAudioPlayContext.state === "closed") return false;
   if (liveCallAudioRingNode && liveCallAudioRingNode.context === liveCallAudioPlayContext) return true;
 
-  const cap = Math.max(24000, Math.round((liveCallAudioPlayContext.sampleRate || 48000) * 1.5));
+  const ctxSr = liveCallAudioPlayContext.sampleRate || 48000;
+  const cap = Math.max(ctxSr * 12, 96000);
   liveCallAudioRingBuf = new Float32Array(cap);
   liveCallAudioRingRead = 0;
   liveCallAudioRingWrite = 0;
@@ -573,12 +588,12 @@ function _ensureAudioRingPlayer() {
   liveCallAudioGainNode.connect(compressor);
   compressor.connect(liveCallAudioPlayContext.destination);
 
-  liveCallAudioRingNode = liveCallAudioPlayContext.createScriptProcessor(1024, 1, 1);
-  const prebufferSamples = Math.round((liveCallAudioPlayContext.sampleRate || 48000) * 0.06);
+  liveCallAudioRingNode = liveCallAudioPlayContext.createScriptProcessor(2048, 1, 1);
   liveCallAudioRingNode.onaudioprocess = (ev) => {
     const out = ev.outputBuffer.getChannelData(0);
+    const targetPrebuf = Math.round(ctxSr * liveCallAudioBufferSec);
     if (liveCallAudioPrebuffering) {
-      if (liveCallAudioRingCount < prebufferSamples) {
+      if (liveCallAudioRingCount < targetPrebuf) {
         out.fill(0);
         return;
       }
@@ -617,16 +632,22 @@ function playRawPcmBytes(bytes, sampleRate, channels) {
     const ratio = sampleRate / ctxSr;
     const outCount = Math.max(1, Math.round(numSamples / ratio));
     const cap = liveCallAudioRingBuf.length;
-    const maxLead = Math.round(ctxSr * 0.4);
+    const maxLead = Math.round(ctxSr * Math.max(8.0, liveCallAudioBufferSec + 3.0));
     if (liveCallAudioRingCount > maxLead) {
-      const drop = liveCallAudioRingCount - Math.round(ctxSr * 0.08);
+      const drop = liveCallAudioRingCount - Math.round(ctxSr * liveCallAudioBufferSec);
       liveCallAudioRingRead = (liveCallAudioRingRead + drop) % cap;
       liveCallAudioRingCount -= drop;
     }
 
+    // Linear interpolation resampling for smooth 16kHz -> 48kHz voice
     for (let i = 0; i < outCount; i++) {
-      const srcIdx = Math.min(numSamples - 1, Math.floor(i * ratio)) * channels;
-      const sample = int16[srcIdx] / 32768.0;
+      const pos = i * ratio;
+      const idx0 = Math.min(numSamples - 1, Math.floor(pos));
+      const idx1 = Math.min(numSamples - 1, idx0 + 1);
+      const frac = pos - idx0;
+      const s0 = int16[idx0 * channels] / 32768.0;
+      const s1 = int16[idx1 * channels] / 32768.0;
+      const sample = s0 + (s1 - s0) * frac;
       liveCallAudioRingBuf[liveCallAudioRingWrite] = sample;
       liveCallAudioRingWrite = (liveCallAudioRingWrite + 1) % cap;
       if (liveCallAudioRingCount < cap) {

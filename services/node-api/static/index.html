@@ -1386,6 +1386,11 @@
                     <input type="range" id="call-listen-gain" min="0" max="400" step="10" value="250" style="width: 90px; accent-color: var(--accent, #58a6ff);" oninput="updateListenGain(this.value)">
                     <span id="call-listen-gain-val" style="min-width: 36px;">250%</span>
                   </label>
+                  <label class="mono cell-muted" style="display: inline-flex; align-items: center; gap: 6px; font-size: 11px;" title="Audio jitter buffer delay for smooth, glitch-free voice">
+                    <span>⏱ Delay:</span>
+                    <input type="range" id="call-audio-delay" min="1" max="6" step="0.5" value="5" style="width: 70px; accent-color: var(--accent, #58a6ff);" oninput="updateAudioBufferDelay(this.value)">
+                    <span id="call-audio-delay-val" style="min-width: 30px;">5.0s</span>
+                  </label>
                   <label class="mono cell-muted" style="display: inline-flex; align-items: center; gap: 6px; font-size: 11px;">
                     <span>📢 Speaker:</span>
                     <input type="range" id="call-speaker-vol" min="0" max="100" step="5" value="100" style="width: 85px; accent-color: var(--accent, #58a6ff);" onchange="updateNodeSpeakerVolume(this.value)">
