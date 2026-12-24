@@ -276,24 +276,33 @@ def match_custom_domain_route(host_header: str, req_path: str) -> Tuple[Optional
     """
     Matches an incoming Host + path against enabled custom domain routes.
     Returns (route_dict, remainder_path).
-    Subdomain routes match by Host first; path routes match by longest prefix.
+    Specific path routes match first; exact subdomain routes match next; root path ('/') acts as fallback.
     """
     host = (host_header or "").split(":")[0].strip().lower()
     norm_path = req_path or "/"
     routes = [r for r in load_domain_routes() if r.get("enabled", True)]
 
+    # 1. Subdomain routes (non-apex hosts like github.akshatsahay.in)
     if host:
         for r in routes:
             if r.get("mode") == "subdomain" and str(r.get("host", "")).lower() == host:
                 return r, norm_path
 
-    # Path route longest-prefix match
+    # 2. Specific path route longest-prefix match (e.g. /exambuddy)
     best = None
     best_len = 0
+    root_fallback = None
     for r in routes:
         if r.get("mode") != "path":
             continue
-        rp = str(r.get("path") or "").rstrip("/")
+        r_host = str(r.get("host") or "").strip().lower()
+        if r_host and host and r_host != host:
+            continue
+        raw_p = str(r.get("path") or "").strip()
+        if raw_p == "/":
+            root_fallback = r
+            continue
+        rp = raw_p.rstrip("/")
         if not rp:
             continue
         if norm_path == rp or norm_path.startswith(rp + "/"):
@@ -304,5 +313,11 @@ def match_custom_domain_route(host_header: str, req_path: str) -> Tuple[Optional
         rp = str(best.get("path") or "").rstrip("/")
         rem = norm_path[len(rp):] or "/"
         return best, rem
+
+    # 3. Apex root fallback ('/') — never hijacks reserved system routes
+    if root_fallback:
+        reserved = ("/api/", "/api", "/app/", "/apps/", "/share/", "/hardware/")
+        if not any(norm_path == p or (p.endswith("/") and norm_path.startswith(p)) for p in reserved):
+            return root_fallback, norm_path
 
     return None, norm_path
