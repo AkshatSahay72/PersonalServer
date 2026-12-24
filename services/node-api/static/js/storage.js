@@ -30,63 +30,17 @@ async function loadStorageNodes() {
     }];
   }
 
-  // Populate address bar location dropdown & left pane location list
-  const nodeSelect = document.getElementById("storage-node-select");
-  if (nodeSelect) {
-    nodeSelect.innerHTML = `<option value="auto">Storage: Auto (Cluster)</option>` +
-      cachedStorageNodes.map(n => {
-        const canonicalId = n.node_id || n.name;
-        const noStorage = (n.storage_supported === false);
-        const tag = noStorage ? ' [Compute Only]' : ` [${n.status}]`;
-        return `<option value="${canonicalId}" ${noStorage ? 'disabled' : ''}>Node: ${n.name || n.node_id}${n.is_local ? ' (Local)' : ''}${tag}</option>`;
-      }).join("");
-
-    if (selectedStorageNode) {
-      const match = cachedStorageNodes.find(n => n.node_id === selectedStorageNode || n.name === selectedStorageNode);
-      if (match) {
-        nodeSelect.value = match.is_local ? "auto" : (match.node_id || match.name);
-      } else {
-        nodeSelect.value = selectedStorageNode;
-      }
-    } else {
-      nodeSelect.value = "auto";
-    }
-  }
-
-  const nodeList = document.getElementById("explorer-node-list");
-  if (nodeList) {
-    nodeList.innerHTML = cachedStorageNodes.map(n => {
-      const isOnline = (n.status || "").toUpperCase() === "ONLINE";
-      const canonicalId = n.node_id || n.name;
-      const isSelected = n.name === selectedStorageNode || n.node_id === selectedStorageNode;
-      const isAutoSelected = !selectedStorageNode && n.is_local;
-      const activeClass = (isSelected || isAutoSelected) ? "active" : "";
-      const noStorage = (n.storage_supported === false);
-      const storageBadge = noStorage ? `<span class="badge" style="font-size: 10px; margin-left: 4px; opacity: 0.7;">No Storage</span>` : '';
-      return `
-        <a href="javascript:void(0)" class="explorer-node-item ${activeClass} ${noStorage ? 'disabled-node' : ''}" onclick="switchStorageNode('${canonicalId}')">
-          <span class="${isOnline ? 'text-online' : 'text-offline'}" style="font-size: 9px;">●</span>
-          <span>${n.name || n.node_id}${n.is_local ? ' (Local)' : ''}</span>
-          ${storageBadge}
-        </a>
-      `;
-    }).join("");
-  }
+  // Automatic placement mode: no node selector or sidebar node list.
+  selectedStorageNode = null;
 }
 
-window.switchStorageNode = function (nodeNameOrId) {
-  selectedStorageNode = (nodeNameOrId === "auto") ? null : nodeNameOrId;
+window.switchStorageNode = function () {
+  selectedStorageNode = null;
   currentPath = "";
   pathHistory = [""];
   historyIndex = 0;
-  loadStorageNodes().then(() => loadStorage("", selectedStorageNode, true));
+  loadStorageNodes().then(() => loadStorage("", null, true));
 };
-
-// Location select dropdown in Address Bar
-document.getElementById("storage-node-select")?.addEventListener("change", (e) => {
-  const val = e.target.value;
-  switchStorageNode(val);
-});
 
 // Navigation Toolbar Buttons: Back, Forward, Up, Refresh
 document.getElementById("storage-back-btn")?.addEventListener("click", () => {
@@ -257,28 +211,30 @@ async function loadStorage(path = "", node = selectedStorageNode, pushHistory = 
     cachedStorageItems = data.items || [];
     renderStorageTable();
 
-    // Fetch usage statistics for footer status bar
-    const usageUrl = isLocal ? `/storage/usage` : `/storage/usage?node=${encodeURIComponent(node)}`;
-    const usage = await apiFetch(usageUrl).catch(() => null);
-
     const leftStats = document.getElementById("storage-footer-stats-left");
     const rightStats = document.getElementById("storage-footer-stats-right");
     const oldFooter = document.getElementById("storage-footer-stats");
 
-    const filesCount = cachedStorageItems.filter(i => !i.is_dir).length;
-    const foldersCount = cachedStorageItems.filter(i => i.is_dir).length;
-
+    const itemCount = cachedStorageItems.length;
     if (leftStats) {
-      leftStats.textContent = `${filesCount} file${filesCount === 1 ? '' : 's'} · ${foldersCount} folder${foldersCount === 1 ? '' : 's'}`;
+      leftStats.textContent = `${itemCount} item${itemCount === 1 ? '' : 's'}`;
     }
 
-    if (usage && usage.disk) {
-      const availStr = usage.disk.available || "Available";
+    if (isAutoCluster && data.total_free_human) {
       if (rightStats) {
-        rightStats.textContent = `${availStr} available`;
+        rightStats.textContent = `${data.total_free_human} free`;
       }
       if (oldFooter) {
-        oldFooter.textContent = `${availStr} free · ${usage.disk.used_percent || '-'} · ${usage.files_count || 0} files · ${usage.folders_count || 0} folders`;
+        oldFooter.textContent = `${data.total_free_human} free · ${itemCount} items`;
+      }
+    } else {
+      // Fallback: fetch usage statistics for footer status bar
+      const usageUrl = isLocal ? `/storage/usage` : `/storage/usage?node=${encodeURIComponent(node)}`;
+      const usage = await apiFetch(usageUrl).catch(() => null);
+      if (usage && usage.disk) {
+        const availStr = usage.disk.available || "—";
+        if (rightStats) rightStats.textContent = `${availStr} free`;
+        if (oldFooter) oldFooter.textContent = `${availStr} free · ${itemCount} items`;
       }
     }
 
@@ -305,9 +261,8 @@ function renderStorageTable() {
 
   const leftStats = document.getElementById("storage-footer-stats-left");
   if (leftStats) {
-    const filesCount = items.filter(i => !i.is_dir).length;
-    const foldersCount = items.filter(i => i.is_dir).length;
-    leftStats.textContent = `${filesCount} file${filesCount === 1 ? '' : 's'} · ${foldersCount} folder${foldersCount === 1 ? '' : 's'}`;
+    const itemCount = items.length;
+    leftStats.textContent = `${itemCount} item${itemCount === 1 ? '' : 's'}`;
   }
 
   let nodeObj = cachedStorageNodes.find(n => n.name === selectedStorageNode || n.node_id === selectedStorageNode);
@@ -353,9 +308,15 @@ function renderStorageTable() {
     const sizeStr = isDir ? "—" : formatBytes(item.size_bytes);
 
     const itemNodeId = item.node_id || node || "";
+    const itemNodeObj = cachedStorageNodes.find(n => n.node_id === itemNodeId || n.name === itemNodeId);
+    const isItemNodeOffline = itemNodeObj ? ((itemNodeObj.status || "").toUpperCase() !== "ONLINE") : false;
     const safeJsNode = encodeURIComponent(itemNodeId).replace(/'/g, "%27");
-    const itemNodeTag = (!selectedStorageNode || selectedStorageNode === "auto") && (item.nodes?.length || item.node_name)
-      ? `<span class="cell-muted mono" style="font-size:10px; margin-left:6px; border:1px solid var(--border-color); border-radius:4px; padding:0 5px;">${escapeHtml(item.nodes ? item.nodes.join(", ") : item.node_name)}</span>`
+    const itemNodeLabel = item.nodes?.length ? item.nodes.join(", ") : (item.node_name || "");
+    const itemNodeTag = itemNodeLabel
+      ? `<span class="cell-muted mono" style="font-size:10px; margin-left:6px; border:1px solid var(--border-color); border-radius:4px; padding:0 5px;" title="Stored on ${escapeHtml(itemNodeLabel)}">${escapeHtml(itemNodeLabel)}</span>`
+      : "";
+    const unavailableTag = isItemNodeOffline
+      ? `<span class="badge" style="font-size:10px; margin-left:6px; opacity:0.85;">Unavailable</span>`
       : "";
     const downloadUrl = itemNodeId
       ? `/storage/download?node=${encodeURIComponent(itemNodeId)}&path=${encodeURIComponent(itemRelPath)}`
@@ -366,29 +327,30 @@ function renderStorageTable() {
     const safeJsPath = encodeURIComponent(itemRelPath).replace(/'/g, "%27");
     const safeJsName = encodeURIComponent(item.name).replace(/'/g, "%27");
     const isSelected = selectedItemName === item.name ? "selected" : "";
+    const rowMutedStyle = isItemNodeOffline ? "opacity: 0.6;" : "";
 
     return `
-      <tr class="explorer-row ${isSelected}" onclick="selectStorageRow(event, decodeURIComponent('${safeJsName}'))" ondblclick="${isDir ? `loadStorage(decodeURIComponent('${safeJsPath}'), decodeURIComponent('${safeJsNode}'), true)` : `openPreviewModal(decodeURIComponent('${safeJsPath}'), decodeURIComponent('${safeJsNode}'))`}">
+      <tr class="explorer-row ${isSelected}" style="${rowMutedStyle}" onclick="selectStorageRow(event, decodeURIComponent('${safeJsName}'))" ondblclick="${isItemNodeOffline ? '' : (isDir ? `loadStorage(decodeURIComponent('${safeJsPath}'), decodeURIComponent('${safeJsNode}'), true)` : `openPreviewModal(decodeURIComponent('${safeJsPath}'), decodeURIComponent('${safeJsNode}'))`)}">
         <td>
           <div class="file-name-cell">
             <span class="file-icon">${icon}</span>
-            ${isDir
-        ? `<a href="javascript:void(0)" class="mono" style="font-weight: 500;" onclick="event.stopPropagation(); loadStorage(decodeURIComponent('${safeJsPath}'), decodeURIComponent('${safeJsNode}'), true)">${escapeHtml(item.name)}</a>${itemNodeTag}`
-        : `<span class="mono">${escapeHtml(item.name)}</span>${itemNodeTag}`
+            ${isDir && !isItemNodeOffline
+        ? `<a href="javascript:void(0)" class="mono" style="font-weight: 500;" onclick="event.stopPropagation(); loadStorage(decodeURIComponent('${safeJsPath}'), decodeURIComponent('${safeJsNode}'), true)">${escapeHtml(item.name)}</a>${itemNodeTag}${unavailableTag}`
+        : `<span class="mono">${escapeHtml(item.name)}</span>${itemNodeTag}${unavailableTag}`
       }
           </div>
         </td>
-        <td class="cell-muted">${typeCategory}</td>
+        <td class="cell-muted">${isItemNodeOffline ? 'Unavailable' : typeCategory}</td>
         <td class="mono cell-muted">${sizeStr}</td>
         <td class="mono cell-muted">${modStr}</td>
         <td style="text-align: right;">
           <div class="explorer-row-actions">
-            ${!isDir ? `<button class="btn btn-sm btn-primary storage-btn-preview" data-action="preview" data-path="${encodeURIComponent(itemRelPath)}" onclick="event.stopPropagation(); openPreviewModal(decodeURIComponent('${safeJsPath}'), decodeURIComponent('${safeJsNode}'))" title="Preview file">Preview</button>` : ''}
-            ${!isDir ? `<a href="${downloadUrl}" class="btn btn-sm storage-btn-download" download title="Download file" onclick="event.stopPropagation()">Download</a>` : ''}
-            ${isDir ? `<button class="btn btn-sm storage-btn-zip" onclick="downloadFolderZip(event, decodeURIComponent('${safeJsPath}'), decodeURIComponent('${safeJsNode}'), decodeURIComponent('${safeJsName}'))" title="Download folder as ZIP">ZIP</button>` : ''}
-            <button class="btn btn-sm storage-btn-share" data-action="share" data-is-dir="${isDir}" data-path="${encodeURIComponent(itemRelPath)}" onclick="event.stopPropagation(); openShareModal(decodeURIComponent('${safeJsPath}'), ${isDir}, decodeURIComponent('${safeJsNode}'))" title="${isDir ? 'Share folder' : 'Share link'}">Share</button>
-            ${isOnline ? `<button class="btn btn-sm" onclick="event.stopPropagation(); renameItem(decodeURIComponent('${safeJsPath}'), decodeURIComponent('${safeJsNode}'))" title="Rename">Rename</button>` : ''}
-            ${isOnline ? `<button class="btn btn-sm btn-danger" onclick="event.stopPropagation(); deleteItem(decodeURIComponent('${safeJsPath}'), ${isDir}, decodeURIComponent('${safeJsNode}'))" title="Delete">Delete</button>` : ''}
+            ${!isItemNodeOffline && !isDir ? `<button class="btn btn-sm btn-primary storage-btn-preview" data-action="preview" data-path="${encodeURIComponent(itemRelPath)}" onclick="event.stopPropagation(); openPreviewModal(decodeURIComponent('${safeJsPath}'), decodeURIComponent('${safeJsNode}'))" title="Preview file">Preview</button>` : ''}
+            ${!isItemNodeOffline && !isDir ? `<a href="${downloadUrl}" class="btn btn-sm storage-btn-download" download title="Download file" onclick="event.stopPropagation()">Download</a>` : ''}
+            ${!isItemNodeOffline && isDir ? `<button class="btn btn-sm storage-btn-zip" onclick="downloadFolderZip(event, decodeURIComponent('${safeJsPath}'), decodeURIComponent('${safeJsNode}'), decodeURIComponent('${safeJsName}'))" title="Download folder as ZIP">ZIP</button>` : ''}
+            ${!isItemNodeOffline ? `<button class="btn btn-sm storage-btn-share" data-action="share" data-is-dir="${isDir}" data-path="${encodeURIComponent(itemRelPath)}" onclick="event.stopPropagation(); openShareModal(decodeURIComponent('${safeJsPath}'), ${isDir}, decodeURIComponent('${safeJsNode}'))" title="${isDir ? 'Share folder' : 'Share link'}">Share</button>` : ''}
+            ${!isItemNodeOffline && isOnline ? `<button class="btn btn-sm" onclick="event.stopPropagation(); renameItem(decodeURIComponent('${safeJsPath}'), decodeURIComponent('${safeJsNode}'))" title="Rename">Rename</button>` : ''}
+            ${!isItemNodeOffline && isOnline ? `<button class="btn btn-sm btn-danger" onclick="event.stopPropagation(); deleteItem(decodeURIComponent('${safeJsPath}'), ${isDir}, decodeURIComponent('${safeJsNode}'))" title="Delete">Delete</button>` : ''}
             <button class="btn btn-sm" onclick="event.stopPropagation(); viewStorageProperties(decodeURIComponent('${safeJsPath}'), ${isDir}, decodeURIComponent('${safeJsNode}'))" title="Item Properties">Props</button>
           </div>
         </td>
@@ -706,9 +668,10 @@ async function executeFolderUploadQueue(overwrite = false) {
         const formData = new FormData();
         formData.append("file", chunkBlob, file.name);
 
+        const explicitNode = (folderUploadState.targetNode && folderUploadState.targetNode !== "auto") ? folderUploadState.targetNode : "";
         let uploadUrl = `/storage/upload?path=${encodeURIComponent(folderUploadState.targetPath)}` +
           `&relative_path=${encodeURIComponent(relPath)}` +
-          (isLocal ? '' : `&node=${encodeURIComponent(folderUploadState.targetNode)}`) +
+          (explicitNode ? `&node=${encodeURIComponent(explicitNode)}` : '') +
           `&conflict=${conflictMode}`;
         if (totalChunks > 1) {
           uploadUrl += `&upload_id=${encodeURIComponent(uploadId)}&chunk_index=${chunkIdx}&total_chunks=${totalChunks}`;
@@ -854,11 +817,7 @@ async function handleCreateFolder() {
   });
   if (!name) return;
 
-  let nodeObj = cachedStorageNodes.find(n => n.name === selectedStorageNode || n.node_id === selectedStorageNode);
-  const isLocal = !nodeObj || nodeObj.is_local;
-  const mkdirUrl = isLocal
-    ? `/storage/mkdir?path=${encodeURIComponent(currentPath)}`
-    : `/storage/mkdir?node=${encodeURIComponent(selectedStorageNode)}&path=${encodeURIComponent(currentPath)}`;
+  const mkdirUrl = `/storage/mkdir?path=${encodeURIComponent(currentPath)}`;
 
   try {
     await apiFetch(mkdirUrl, {
@@ -866,7 +825,7 @@ async function handleCreateFolder() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ name, path: currentPath })
     });
-    loadStorage(currentPath, selectedStorageNode, false);
+    loadStorage(currentPath, null, false);
   } catch (err) {
     showCustomAlert({ title: "Folder Creation Failed", message: err.message, isError: true });
   }

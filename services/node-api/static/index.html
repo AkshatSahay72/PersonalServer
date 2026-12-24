@@ -742,12 +742,6 @@
                 <button id="upload-folder-btn" class="btn btn-sm">Upload Folder</button>
                 <button id="create-folder-btn" class="btn btn-sm">New Folder</button>
               </div>
-
-              <div class="explorer-node-picker">
-                <select id="storage-node-select" class="form-input form-input-sm mono explorer-node-select" title="Cluster Storage Target">
-                  <option value="auto">Storage: Auto</option>
-                </select>
-              </div>
             </div>
           </div>
 
@@ -791,29 +785,11 @@
                   <span class="shortcut-glyph mono">⇄</span>
                   <span>Shared links</span>
                 </a>
-                <a href="javascript:void(0)" class="explorer-shortcut" data-qa="large" onclick="openQuickAccess('large')">
-                  <span class="shortcut-glyph mono">▲</span>
-                  <span>Large files</span>
-                </a>
                 <a href="javascript:void(0)" class="explorer-shortcut" data-qa="trash" onclick="openQuickAccess('trash')">
                   <span class="shortcut-glyph mono">⌫</span>
                   <span>Trash</span>
                 </a>
-                <a href="javascript:void(0)" class="explorer-shortcut" data-qa="apps" onclick="openQuickAccess('apps')">
-                  <span class="shortcut-glyph mono">▣</span>
-                  <span>App Storage</span>
-                </a>
-                <div id="storage-custom-shortcuts"></div>
-                <a href="javascript:void(0)" class="explorer-shortcut explorer-add-shortcut" onclick="promptAddShortcut()">
-                  <span class="shortcut-glyph mono">+</span>
-                  <span>Add shortcut</span>
-                </a>
               </nav>
-
-              <div class="explorer-section-title" style="margin-top: 14px;">NODES</div>
-              <div class="explorer-node-tree mono" id="explorer-node-list">
-                <!-- Dynamically populated -->
-              </div>
             </aside>
 
             <!-- Right Area: Details View File Browser & Dropzone -->
@@ -850,8 +826,8 @@
 
           <!-- Explorer Status Bar Footer -->
           <footer class="explorer-footer mono cell-muted">
-            <div id="storage-footer-stats-left">0 files · 0 folders</div>
-            <div id="storage-footer-stats-right">96 GB available</div>
+            <div id="storage-footer-stats-left">0 items</div>
+            <div id="storage-footer-stats-right">— free</div>
             <!-- Backwards-compatible hidden elements -->
             <div id="storage-footer-stats" style="display:none"></div>
             <div id="storage-summary-badge" style="display:none"></div>
@@ -2194,8 +2170,8 @@
 
   <script src="/static/app.js?v=1.9.0"></script>
   <script src="/static/js/jobs.js?v=1.8.1"></script>
-  <script src="/static/js/storage.js?v=1.9.2"></script>
-  <script src="/static/js/storage_v2.js?v=1.0.0"></script>
+  <script src="/static/js/storage.js?v=1.9.3"></script>
+  <script src="/static/js/storage_v2.js?v=1.0.1"></script>
   <script src="/static/js/domains.js?v=1.8.1"></script>
   <script src="/static/js/maintenance.js?v=1.8.1"></script>
   <script src="/static/js/warnings.js?v=1.0.0"></script>
