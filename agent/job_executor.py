@@ -1455,7 +1455,23 @@ except Exception as e:
                     else:
                         SafeProcessLifecycleManager.stop_process(app_id)
 
-                # 2. Check port availability
+                # 2. Check port availability (if occupied by a stale container for THIS same app_id, clean it first)
+                if is_container_app and not SafeProcessLifecycleManager.check_port_available(port):
+                    import shutil as _shutil
+                    import subprocess as _sp
+                    if _shutil.which("docker"):
+                        try:
+                            ls_out = _sp.run(
+                                ["docker", "ps", "-a", "--filter", f"name=ps-{app_id}-", "--format", "{{.Names}}"],
+                                capture_output=True, text=True, timeout=10,
+                            ).stdout.splitlines()
+                            for cname in ls_out:
+                                cname = cname.strip()
+                                if cname:
+                                    _sp.run(["docker", "rm", "-f", cname], capture_output=True, timeout=15)
+                        except Exception:
+                            pass
+
                 if not SafeProcessLifecycleManager.check_port_available(port):
                     return {
                         "job_id": job_id,
