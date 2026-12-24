@@ -407,21 +407,23 @@ async function pollSpatialSample() {
   const badgeEl = document.getElementById("hw-spatial-badge");
   const svgEl = document.getElementById("hw-spatial-chart");
   try {
-    const res = await apiFetch(`/api/hardware/spatial${_hwNodeQuery()}`);
+    const res = await apiFetch(`/api/hardware/spatial/fusion${_hwNodeQuery()}`);
+    const rf = res.rf || res;
     if (badgeEl) {
-      const st = res.status || "IDLE";
+      const st = res.fusion_state || rf.status || "IDLE";
       badgeEl.textContent = st;
       badgeEl.className = "badge mono " + (
-        st === "MOTION_ALERT" ? "badge-danger" :
-        st === "DISTURBED" ? "badge-warning" :
-        st === "STEADY" ? "badge-success" : "badge-secondary"
+        st === "PRESENCE_ALERT" || st === "MOTION_ALERT" ? "badge-danger" :
+        st === "ACTIVITY" || st === "DISTURBED" ? "badge-warning" :
+        st === "QUIET" || st === "STEADY" ? "badge-success" : "badge-secondary"
       );
     }
     if (metaEl) {
-      metaEl.textContent = `AP: ${res.ssid || "-"} · Baseline: ${res.baseline_rssi_dbm ?? "-"} dBm · Current: ${res.current_rssi_dbm ?? "-"} dBm · Δ: ${res.delta_dbm ?? "-"} dB · σ: ${res.std_dbm ?? "-"} (${res.samples || 0} samples)`;
+      const score = res.presence_score !== undefined ? `${res.presence_score}/100` : "-";
+      metaEl.textContent = `Score: ${score} · AP: ${rf.ssid || "-"} · Base: ${rf.baseline_rssi_dbm ?? "-"} dBm · Cur: ${rf.current_rssi_dbm ?? "-"} dBm · Δ: ${rf.delta_dbm ?? "-"} dB · σ: ${rf.std_dbm ?? "-"} (${rf.samples || 0} samples)`;
     }
     if (svgEl) {
-      const hist = res.history || [];
+      const hist = rf.history || [];
       if (hist.length < 2) {
         svgEl.innerHTML = `<text x="12" y="48" fill="#8b949e" font-size="11" font-family="monospace">Collecting Wi-Fi RSSI baseline samples...</text>`;
         return;
@@ -437,11 +439,12 @@ async function pollSpatialSample() {
         return `${x.toFixed(1)},${y.toFixed(1)}`;
       }).join(" ");
       let baseLine = "";
-      if (res.baseline_rssi_dbm !== null && res.baseline_rssi_dbm !== undefined) {
-        const by = h - pad - ((res.baseline_rssi_dbm - minV) / span) * (h - pad * 2);
+      if (rf.baseline_rssi_dbm !== null && rf.baseline_rssi_dbm !== undefined) {
+        const by = h - pad - ((rf.baseline_rssi_dbm - minV) / span) * (h - pad * 2);
         baseLine = `<line x1="${pad}" y1="${by.toFixed(1)}" x2="${w - pad}" y2="${by.toFixed(1)}" stroke="#6e7681" stroke-dasharray="4 4" stroke-width="1"/>`;
       }
-      const stroke = res.status === "MOTION_ALERT" ? "#f87171" : res.status === "DISTURBED" ? "#fbbf24" : "#34d399";
+      const stroke = (res.fusion_state === "PRESENCE_ALERT" || rf.status === "MOTION_ALERT") ? "#f87171" :
+                     (res.fusion_state === "ACTIVITY" || rf.status === "DISTURBED") ? "#fbbf24" : "#34d399";
       svgEl.innerHTML = `${baseLine}<polyline fill="none" stroke="${stroke}" stroke-width="2" points="${pts}"/>`;
     }
   } catch (err) {

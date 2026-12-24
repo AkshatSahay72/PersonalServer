@@ -334,6 +334,75 @@ class HardwareMixin:
                 self.send_json(500, {"error": f"Failed to retrieve recording: {e}"})
                 return True
 
+        # 3b2f2. Spatial Stage 2 — Multi-Sensor Presence Fusion Score: GET /hardware/spatial/fusion
+        if path in ("/hardware/spatial/fusion", "/api/hardware/spatial/fusion"):
+            if not self.check_auth():
+                self.send_json(401, {"error": "Unauthorized"})
+                return True
+            import os as _os
+            is_android = _os.path.exists("/data/data/com.termux") or _os.path.exists("/system/build.prop")
+            try:
+                if is_android:
+                    resp = _bridge_sensor_rpc("device_control", "CTRL_WIFI_INFO", {"include_scan": False}, timeout=4.0)
+                    w = resp.get("data") if resp.get("success") and isinstance(resp.get("data"), dict) else {}
+                    rf = _record_spatial_sample(w.get("rssi_dbm"), w.get("ssid"), w.get("frequency_mhz"), source="android_bridge")
+                else:
+                    from config.desktop_hardware import get_wifi_info
+                    w = get_wifi_info(include_scan=False)
+                    rf = _record_spatial_sample(w.get("rssi_dbm"), w.get("ssid"), w.get("frequency_mhz"), source="linux_nmcli")
+
+                # Compute bounded presence fusion score (0-100) from RF variance/delta
+                delta_abs = abs(float(rf.get("delta_dbm") or 0.0))
+                std_val = float(rf.get("std_dbm") or 0.0)
+                rf_score = min(100.0, (delta_abs / 5.0) * 60.0 + (std_val / 3.0) * 40.0)
+
+                # Optional active-sensor contributions passed by client (zero idle drain)
+                extra_score = 0.0
+                signals = {"rf_tripwire": round(rf_score, 1)}
+                try:
+                    light_delta = abs(float(query.get("light_delta", [0])[0] or 0.0))
+                    if light_delta > 0:
+                        ls = min(35.0, (light_delta / 40.0) * 35.0)
+                        signals["ambient_light"] = round(ls, 1)
+                        extra_score += ls
+                except ValueError:
+                    pass
+                try:
+                    motion_delta = abs(float(query.get("motion_delta", [0])[0] or 0.0))
+                    if motion_delta > 0:
+                        ms = min(40.0, (motion_delta / 1.5) * 40.0)
+                        signals["accelerometer"] = round(ms, 1)
+                        extra_score += ms
+                except ValueError:
+                    pass
+                try:
+                    prox_near = (query.get("proximity_near", ["0"])[0] or "0").lower() in ("1", "true", "yes")
+                    if prox_near:
+                        signals["proximity"] = 50.0
+                        extra_score += 50.0
+                except Exception:
+                    pass
+
+                total_score = int(round(min(100.0, rf_score + extra_score)))
+                if total_score >= 60:
+                    fusion_state = "PRESENCE_ALERT"
+                elif total_score >= 30:
+                    fusion_state = "ACTIVITY"
+                else:
+                    fusion_state = "QUIET"
+
+                self.send_json(200, {
+                    "success": True,
+                    "fusion_state": fusion_state,
+                    "presence_score": total_score,
+                    "signals": signals,
+                    "rf": rf,
+                    "timestamp": time.time(),
+                })
+            except Exception as exc:
+                self.send_json(500, {"success": False, "error": str(exc)})
+            return True
+
         # 3b2f. Spatial Stage 1 — Live Wi-Fi RSSI Baseline & Walk-By Variance: GET /hardware/spatial
         if path in ("/hardware/spatial", "/api/hardware/spatial"):
             if not self.check_auth():
