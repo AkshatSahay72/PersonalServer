@@ -171,10 +171,26 @@ def main() -> int:
         with tarfile.open(raw_archive, "w:gz") as tf:
             for src in sources:
                 try:
-                    arcname = str(src.relative_to(REPO_ROOT))
+                    arcname_root = str(src.relative_to(REPO_ROOT))
                 except ValueError:
-                    arcname = f"extra/{src.name}"
-                tf.add(src, arcname=arcname, filter=lambda ti: None if (".tmp" in ti.name or "__pycache__" in ti.name) else ti)
+                    arcname_root = f"extra/{src.name}"
+                if src.is_file():
+                    try:
+                        tf.add(src, arcname=arcname_root, recursive=False)
+                    except FileNotFoundError:
+                        pass
+                else:
+                    for cur_root, dirs, files in os.walk(src):
+                        dirs[:] = [d for d in dirs if d != "__pycache__"]
+                        for fname in files:
+                            if ".tmp" in fname:
+                                continue
+                            fp = Path(cur_root) / fname
+                            rel = fp.relative_to(src)
+                            try:
+                                tf.add(fp, arcname=f"{arcname_root}/{rel.as_posix()}", recursive=False)
+                            except FileNotFoundError:
+                                continue
             if pg_dump_path and pg_dump_path.exists():
                 tf.add(pg_dump_path, arcname="pg_dump/postgres_all.sql")
 
