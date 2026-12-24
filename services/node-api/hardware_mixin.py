@@ -13,6 +13,37 @@ import urllib.parse
 import urllib.request
 
 
+def _bridge_sensor_rpc(capability: str, operation: str, parameters: dict = None, timeout: float = 4.0) -> dict:
+    """Direct newline-delimited JSON RPC to local Android Native Bridge (127.0.0.1:8765)."""
+    import uuid
+    req_id = f"hw-{uuid.uuid4().hex[:10]}"
+    payload = json.dumps({
+        "protocol_version": 1,
+        "request_id": req_id,
+        "capability": capability,
+        "operation": operation,
+        "parameters": parameters or {},
+    }).encode("utf-8") + b"\n"
+    try:
+        with socket.create_connection(("127.0.0.1", 8765), timeout=timeout) as sock:
+            sock.settimeout(timeout)
+            sock.sendall(payload)
+            chunks = []
+            while True:
+                chunk = sock.recv(65536)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                if b"\n" in chunk:
+                    break
+            raw = b"".join(chunks).split(b"\n", 1)[0].decode("utf-8", errors="replace").strip()
+            if not raw:
+                return {"success": False, "error": "Empty response from Native Bridge"}
+            return json.loads(raw)
+    except Exception as exc:
+        return {"success": False, "error": f"Native Bridge unreachable: {exc}", "error_code": "BRIDGE_UNREACHABLE"}
+
+
 class HardwareMixin:
     """OOP mixin providing hardware and live-call HTTP and WebSocket route handlers."""
 
@@ -256,20 +287,12 @@ class HardwareMixin:
                     "timestamp": time.time(),
                 }
                 if is_android:
-                    from agent.device_runtime.android.bridge import NativeAndroidBridge
-                    from agent.device_runtime.android.models import BridgeState
-                    bridge = NativeAndroidBridge.get_instance()
-                    if bridge.state == BridgeState.UNINITIALIZED:
-                        bridge.initialize()
-                    if bridge.is_ready():
-                        resp = bridge.discover_sensors(timeout=4.0)
-                        payload["bridge_available"] = bool(resp.success)
-                        if resp.success and isinstance(resp.data, dict):
-                            payload["sensors"] = resp.data.get("sensors", {})
-                        else:
-                            payload["bridge_error"] = resp.error_message or resp.error_code or "Discovery failed"
+                    resp = _bridge_sensor_rpc("sensors", "SENSOR_DISCOVER", {}, timeout=4.0)
+                    payload["bridge_available"] = bool(resp.get("success"))
+                    if resp.get("success") and isinstance(resp.get("data"), dict):
+                        payload["sensors"] = resp["data"].get("sensors", {})
                     else:
-                        payload["bridge_error"] = "Native Android bridge unavailable"
+                        payload["bridge_error"] = resp.get("error") or resp.get("error_message") or resp.get("error_code") or "Discovery failed"
                 self.send_json(200, payload)
                 return True
             except Exception as e:
@@ -288,25 +311,21 @@ class HardwareMixin:
                 self.send_json(400, {"error": "Missing required query parameter 'session_id'"})
                 return True
             try:
-                from agent.device_runtime.android.bridge import NativeAndroidBridge
-                from agent.device_runtime.android.models import BridgeState
-                bridge = NativeAndroidBridge.get_instance()
-                if bridge.state == BridgeState.UNINITIALIZED:
-                    bridge.initialize()
-                resp = bridge.read_sensor_session(
-                    session_id=session_id,
-                    max_samples=max_samples,
-                    sensor_type=sensor_type,
+                cap = f"sensor.{sensor_type}" if sensor_type else "sensors"
+                resp = _bridge_sensor_rpc(
+                    cap,
+                    "SENSOR_READ",
+                    {"session_id": session_id, "max_samples": max_samples},
                     timeout=4.0,
                 )
-                status_code = 200 if resp.success else 400
-                self.send_json(status_code, {
-                    "success": bool(resp.success),
+                ok = bool(resp.get("success"))
+                self.send_json(200 if ok else 400, {
+                    "success": ok,
                     "session_id": session_id,
                     "sensor_type": sensor_type,
-                    "data": resp.data or {},
-                    "error": resp.error_message if not resp.success else None,
-                    "error_code": resp.error_code if not resp.success else None,
+                    "data": resp.get("data") or {},
+                    "error": None if ok else (resp.get("error") or resp.get("error_message")),
+                    "error_code": None if ok else resp.get("error_code"),
                 })
                 return True
             except Exception as e:
@@ -646,27 +665,26 @@ class HardwareMixin:
             interval_ms = max(50, min(5000, int(body.get("sampling_interval_ms", 250) or 250)))
             max_dur_sec = max(5.0, min(300.0, float(body.get("max_duration_sec", 120.0) or 120.0)))
             try:
-                from agent.device_runtime.android.bridge import NativeAndroidBridge
-                from agent.device_runtime.android.models import BridgeState
-                bridge = NativeAndroidBridge.get_instance()
-                if bridge.state == BridgeState.UNINITIALIZED:
-                    bridge.initialize()
-                resp = bridge.start_sensor_session(
-                    sensor_type=sensor_type,
-                    sampling_interval_ms=interval_ms,
-                    max_duration_sec=max_dur_sec,
-                    max_buffer_samples=32,
+                resp = _bridge_sensor_rpc(
+                    f"sensor.{sensor_type}",
+                    "SENSOR_START",
+                    {
+                        "sensor_type": sensor_type,
+                        "sampling_interval_ms": interval_ms,
+                        "max_duration_sec": max_dur_sec,
+                        "max_buffer_samples": 32,
+                    },
                     timeout=5.0,
                 )
-                status_code = 200 if resp.success else 400
-                data = resp.data if isinstance(resp.data, dict) else {}
-                self.send_json(status_code, {
-                    "success": bool(resp.success),
+                ok = bool(resp.get("success"))
+                data = resp.get("data") if isinstance(resp.get("data"), dict) else {}
+                self.send_json(200 if ok else 400, {
+                    "success": ok,
                     "sensor_type": sensor_type,
                     "session_id": data.get("session_id"),
                     "data": data,
-                    "error": resp.error_message if not resp.success else None,
-                    "error_code": resp.error_code if not resp.success else None,
+                    "error": None if ok else (resp.get("error") or resp.get("error_message")),
+                    "error_code": None if ok else resp.get("error_code"),
                 })
                 return True
             except Exception as e:
@@ -686,22 +704,19 @@ class HardwareMixin:
                 self.send_json(400, {"error": "Missing required field 'session_id'"})
                 return True
             try:
-                from agent.device_runtime.android.bridge import NativeAndroidBridge
-                from agent.device_runtime.android.models import BridgeState
-                bridge = NativeAndroidBridge.get_instance()
-                if bridge.state == BridgeState.UNINITIALIZED:
-                    bridge.initialize()
-                resp = bridge.stop_sensor_session(
-                    session_id=session_id,
-                    reason=reason,
-                    sensor_type=sensor_type,
+                cap = f"sensor.{sensor_type}" if sensor_type else "sensors"
+                resp = _bridge_sensor_rpc(
+                    cap,
+                    "SENSOR_STOP",
+                    {"session_id": session_id, "reason": reason},
                     timeout=4.0,
                 )
-                self.send_json(200 if resp.success else 400, {
-                    "success": bool(resp.success),
+                ok = bool(resp.get("success"))
+                self.send_json(200 if ok else 400, {
+                    "success": ok,
                     "session_id": session_id,
-                    "data": resp.data or {},
-                    "error": resp.error_message if not resp.success else None,
+                    "data": resp.get("data") or {},
+                    "error": None if ok else (resp.get("error") or resp.get("error_message")),
                 })
                 return True
             except Exception as e:
