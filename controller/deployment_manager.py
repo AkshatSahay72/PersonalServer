@@ -1085,11 +1085,33 @@ class DeploymentManager:
                 raise DeploymentError("No previous successful release available for rollback.")
             target_dep = candidates[-1]
 
-        # Stop currently running process
+        # Stop currently running process/container belonging ONLY to this same app_id
         SafeProcessLifecycleManager.stop_process(app_id)
+        if not SafeProcessLifecycleManager.check_port_available(
+            target_dep.get("host_port") or target_dep.get("port") or app.get("host_port") or app.get("port", 8090)
+        ):
+            import subprocess as _sp
+            if shutil.which("docker"):
+                try:
+                    ls_res = _sp.run(
+                        ["docker", "ps", "-a", "--filter", f"name=ps-{app_id}-", "--format", "{{.Names}}"],
+                        capture_output=True, text=True, timeout=10,
+                    )
+                    for cname in ls_res.stdout.splitlines():
+                        cname = cname.strip()
+                        if cname and cname.startswith(f"ps-{app_id}-"):
+                            _sp.run(["docker", "rm", "-f", cname], capture_output=True, timeout=15)
+                except Exception:
+                    pass
 
         target_dep_id = target_dep["deployment_id"]
         target_port = target_dep.get("host_port") or target_dep.get("port") or app.get("host_port") or app.get("port", 8090)
+
+        if not SafeProcessLifecycleManager.check_port_available(target_port):
+            raise DeploymentError(
+                f"Rollback aborted: Port {target_port} is in use by an unrelated process. "
+                f"No unrelated process was stopped."
+            )
 
         # Restore and run prior deployment
         app_sandbox = STORAGE_APPS_DIR / app_id

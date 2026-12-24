@@ -825,42 +825,95 @@
 
       <!-- 5. APPLICATIONS VIEW -->
       <section id="view-apps" class="page-view">
-        <!-- Applications Header Row -->
-        <div class="apps-header-row">
+        <!-- Unified Top Bar -->
+        <div class="ps-apps-topbar">
           <div>
             <h2 class="apps-page-title">Applications</h2>
-            <p class="apps-page-desc">Manage, deploy, and route containerized services and Git repositories across cluster nodes.</p>
+            <p class="apps-page-desc">Deploy apps, containers, and PostgreSQL databases across cluster nodes.</p>
           </div>
-          <div class="apps-header-actions">
-            <button class="btn btn-sm" id="btn-refresh-apps" onclick="loadApps()" title="Refresh applications">Refresh</button>
-            <button class="btn btn-sm btn-primary" id="btn-show-deploy" onclick="showDeployContainer()">
-              <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" style="margin-right: 4px; vertical-align: -1px;"><path d="M8 2a.75.75 0 0 1 .75.75v4.5h4.5a.75.75 0 0 1 0 1.5h-4.5v4.5a.75.75 0 0 1-1.5 0v-4.5h-4.5a.75.75 0 0 1 0-1.5h4.5v-4.5A.75.75 0 0 1 8 2Z"/></svg>
-              Deploy Application
-            </button>
-          </div>
-        </div>
-
-        <!-- 4-Metric Infrastructure Summary Strip -->
-        <div class="apps-metrics-strip">
-          <div class="apps-metric-card">
-            <div class="apps-metric-label">Total Services</div>
-            <div class="apps-metric-value" id="apps-metric-total">0</div>
-          </div>
-          <div class="apps-metric-card">
-            <div class="apps-metric-label">Running</div>
-            <div class="apps-metric-value text-online" id="apps-metric-running">0</div>
-          </div>
-          <div class="apps-metric-card">
-            <div class="apps-metric-label">Stopped / Inactive</div>
-            <div class="apps-metric-value cell-muted" id="apps-metric-stopped">0</div>
-          </div>
-          <div class="apps-metric-card">
-            <div class="apps-metric-label">Failed / Degraded</div>
-            <div class="apps-metric-value text-offline" id="apps-metric-failed">0</div>
+          <div class="ps-apps-topbar-right">
+            <div class="ps-node-select-wrap">
+              <select id="ps-target-node-select" aria-label="Target node" onchange="onAppsTargetNodeChange()">
+                <option value="">Loading nodes...</option>
+              </select>
+              <div id="ps-node-cap-pills" class="ps-node-caps"></div>
+            </div>
+            <button type="button" class="btn btn-sm" id="btn-refresh-apps" onclick="refreshAllResources()">Refresh</button>
+            <button type="button" class="btn btn-sm btn-primary" id="btn-show-deploy" onclick="openNewResourceDrawer('github')">+ New</button>
           </div>
         </div>
 
-        <!-- Unified PaaS Application Deployment Drawer -->
+        <!-- Unified Resources Card -->
+        <div class="section-card" id="ps-resources-card">
+          <div class="ps-res-tabs" role="tablist">
+            <button type="button" class="ps-res-tab active" data-res-tab="all" onclick="setResourcesTab('all')">All <span class="ps-tab-count" id="res-count-all">0</span></button>
+            <button type="button" class="ps-res-tab" data-res-tab="app" onclick="setResourcesTab('app')">Apps <span class="ps-tab-count" id="res-count-app">0</span></button>
+            <button type="button" class="ps-res-tab" data-res-tab="container" onclick="setResourcesTab('container')">Containers <span class="ps-tab-count" id="res-count-container">0</span></button>
+            <button type="button" class="ps-res-tab" data-res-tab="database" onclick="setResourcesTab('database')">Databases <span class="ps-tab-count" id="res-count-database">0</span></button>
+          </div>
+
+          <div class="ps-res-toolbar">
+            <input type="text" id="ps-res-search" class="form-input mono" placeholder="Search name, source, endpoint..." oninput="renderResourcesTable()" style="max-width:300px;font-size:13px;">
+            <div class="ps-res-filters">
+              <select id="ps-res-status-filter" class="form-input" onchange="renderResourcesTable()" style="width:auto;font-size:13px;">
+                <option value="all">All statuses</option>
+                <option value="running">Running</option>
+                <option value="deploying">Deploying</option>
+                <option value="stopped">Stopped</option>
+                <option value="failed">Failed</option>
+              </select>
+              <select id="ps-res-node-filter" class="form-input" onchange="renderResourcesTable()" style="width:auto;font-size:13px;">
+                <option value="all">All nodes</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="table-container ps-res-table-wrap">
+            <table class="data-table ps-res-table">
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>Type</th>
+                  <th>Status</th>
+                  <th>Source</th>
+                  <th>Endpoint</th>
+                  <th>Node &amp; Port</th>
+                  <th style="text-align:right;">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="ps-resources-tbody">
+                <tr><td colspan="7" class="cell-muted" style="text-align:center;padding:24px;">Loading resources...</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div id="ps-resources-mobile" class="ps-res-mobile-cards"></div>
+        </div>
+
+        <!-- Non-App Detail Panel (Containers & Databases) -->
+        <div id="ps-res-detail-panel" class="section-card" style="display:none;margin-top:16px;">
+          <div class="section-header" style="justify-content:space-between;">
+            <div style="display:flex;align-items:center;gap:8px;">
+              <span class="section-title" id="ps-res-detail-title">Resource</span>
+              <span id="ps-res-detail-badge"></span>
+            </div>
+            <button type="button" class="btn btn-sm" onclick="closeResourceDetail()">Close</button>
+          </div>
+          <div class="app-tabs-header" id="ps-res-detail-tabs"></div>
+          <div id="ps-res-detail-body" style="padding:16px;"></div>
+        </div>
+
+        <!-- Legacy hidden compatibility containers for existing app.js functions -->
+        <div style="display:none;">
+          <span id="apps-metric-total">0</span>
+          <span id="apps-metric-running">0</span>
+          <span id="apps-metric-stopped">0</span>
+          <span id="apps-metric-failed">0</span>
+          <span id="apps-count-header"></span>
+          <tbody id="apps-tbody"></tbody>
+          <div id="apps-cards-container"></div>
+        </div>
+
+        <!-- Unified PaaS Application Deployment Drawer (kept intact for GitHub Deploy & Inspect) -->
         <div id="unified-deploy-container" class="section-card deploy-drawer" style="display: none;">
           <div class="section-header" style="display: flex; justify-content: space-between; align-items: center;">
             <div style="display: flex; align-items: center; gap: 8px;">
@@ -1266,57 +1319,74 @@
           </div>
         </div>
 
-        <!-- Quick Container Deploy (Render/Vercel-style, Always-On) -->
-        <div class="section-card" style="margin-top:16px;padding:16px 18px;">
-          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;padding-bottom:12px;border-bottom:1px solid var(--border-color,#2a2f3a);">
-            <div>
-              <h2 class="panel-title" style="margin:0 0 2px;font-size:15px;">Quick Container Deploy (Docker / udocker)</h2>
-              <span id="qd-runtime-note" class="mono cell-muted" style="font-size:11px;">Checking runtime...</span>
+        <!-- Right-hand Slide-Over "+ New" Drawer -->
+        <div id="ps-new-drawer-backdrop" class="ps-drawer-backdrop" onclick="closeNewResourceDrawer()"></div>
+        <aside id="ps-new-drawer" class="ps-drawer" aria-label="Create new resource">
+          <div class="ps-drawer-header">
+            <span class="section-title" style="font-size:15px;">Create New Resource</span>
+            <button type="button" class="btn btn-sm" onclick="closeNewResourceDrawer()">Close</button>
+          </div>
+          <div class="ps-drawer-body">
+            <div class="ps-choice-grid">
+              <button type="button" class="ps-choice-card active" data-new-kind="github" onclick="selectNewResourceKind('github')">App from GitHub</button>
+              <button type="button" class="ps-choice-card" data-new-kind="container" onclick="selectNewResourceKind('container')">Container</button>
+              <button type="button" class="ps-choice-card" data-new-kind="database" id="ps-choice-database" onclick="selectNewResourceKind('database')">PostgreSQL DB</button>
             </div>
-            <button type="button" class="btn btn-sm btn-secondary" onclick="loadQuickDeployments()">↻ Refresh</button>
-          </div>
-          <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:14px 0 10px;">
-            <input type="text" id="qd-name" class="form-input mono" placeholder="app-name" style="width:160px;">
-            <input type="text" id="qd-source" class="form-input mono" placeholder="https://github.com/... or nginx:alpine" style="flex:1;min-width:240px;">
-            <input type="number" id="qd-port" class="form-input mono" value="8080" min="1" max="65535" style="width:92px;" title="Container port">
-            <select id="qd-runtime" class="form-input mono" style="width:138px;">
-              <option value="auto">Auto</option>
-              <option value="docker">Docker (HP)</option>
-              <option value="udocker">udocker (Phone)</option>
-            </select>
-            <button type="button" class="btn btn-sm btn-primary" onclick="submitQuickDeploy()">Deploy Always-On</button>
-          </div>
-          <div id="qd-action-msg" class="mono cell-muted" style="font-size:11px;min-height:14px;margin-bottom:8px;"></div>
-          <div class="table-wrap">
-            <table class="data-table">
-              <thead><tr><th>App</th><th>Runtime</th><th>Status</th><th>Endpoint</th><th style="text-align:right;">Actions</th></tr></thead>
-              <tbody id="qd-tbody"><tr><td colspan="5" class="cell-muted mono" style="text-align:center;padding:14px;">Loading deployments...</td></tr></tbody>
-            </table>
-          </div>
-        </div>
+            <div id="ps-new-node-note" class="ps-field-help mono"></div>
 
-        <!-- Managed PostgreSQL (Neon-Style Connection Strings) -->
-        <div class="section-card" style="margin-top:16px;padding:16px 18px;">
-          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;padding-bottom:12px;border-bottom:1px solid var(--border-color,#2a2f3a);">
-            <div>
-              <h2 class="panel-title" style="margin:0 0 2px;font-size:15px;">Managed PostgreSQL Databases (Neon-Style)</h2>
-              <span id="pg-runtime-note" class="mono cell-muted" style="font-size:11px;">Checking PostgreSQL runtime...</span>
+            <!-- Choice 1: App from GitHub (hands off to existing full GitHub deploy drawer with env/.env/limits/inspect) -->
+            <div id="ps-new-panel-github" style="display:flex;flex-direction:column;gap:12px;">
+              <p class="ps-field-help">Opens the full GitHub deployer with repository inspection, Dockerfile detection, environment variables (<code>.env</code> import &amp; secrets), and CPU/RAM limits.</p>
+              <button type="button" class="btn btn-primary" onclick="launchFullGithubDeployer()">Open GitHub App Deployer →</button>
             </div>
-            <button type="button" class="btn btn-sm btn-secondary" onclick="loadManagedDatabases()">↻ Refresh</button>
+
+            <!-- Choice 2: Quick Container (Docker / udocker) -->
+            <div id="ps-new-panel-container" style="display:none;flex-direction:column;gap:12px;">
+              <div class="ps-field-group">
+                <label for="qd-name">Name</label>
+                <input type="text" id="qd-name" class="form-input mono" placeholder="my-service">
+                <span class="ps-field-help">Lowercase letters, numbers, and dashes.</span>
+              </div>
+              <div class="ps-field-group">
+                <label for="qd-source">Image or GitHub Repo</label>
+                <input type="text" id="qd-source" class="form-input mono" placeholder="nginx:alpine or https://github.com/owner/repo">
+                <span class="ps-field-help">Always-on container (`--restart unless-stopped`), no idle sleep.</span>
+              </div>
+              <div class="ps-field-group">
+                <label for="qd-port">Port</label>
+                <input type="text" id="qd-port" class="form-input mono" value="Auto" placeholder="Auto (or 8080)">
+                <span class="ps-field-help">Leave as <code>Auto</code> to pick a free port automatically on the target node.</span>
+              </div>
+              <div class="ps-field-group">
+                <label for="qd-runtime">Runtime</label>
+                <select id="qd-runtime" class="form-input mono">
+                  <option value="auto">Auto</option>
+                  <option value="docker">Docker (HP / Linux)</option>
+                  <option value="udocker">udocker (Android)</option>
+                </select>
+              </div>
+              <div id="qd-action-msg" class="ps-field-help mono"></div>
+              <button type="button" class="btn btn-primary" onclick="submitQuickDeploy()">Deploy Container</button>
+            </div>
+
+            <!-- Choice 3: PostgreSQL Database (Neon-style) -->
+            <div id="ps-new-panel-database" style="display:none;flex-direction:column;gap:12px;">
+              <div class="ps-field-group">
+                <label for="pg-new-name">Database Name</label>
+                <input type="text" id="pg-new-name" class="form-input mono" placeholder="app-prod-db">
+                <span class="ps-field-help">Persistent ext4 volume on HP (<code>/mnt/ps-docker/postgres</code>).</span>
+              </div>
+              <div class="ps-field-group">
+                <label for="pg-new-user">Username</label>
+                <input type="text" id="pg-new-user" class="form-input mono" placeholder="ps_admin">
+                <span class="ps-field-help">Password is auto-generated; copy the Neon-style URI after creation.</span>
+              </div>
+              <div id="pg-runtime-note" class="ps-field-help mono"></div>
+              <div id="pg-action-msg" class="ps-field-help mono"></div>
+              <button type="button" class="btn btn-primary" id="pg-create-btn" onclick="createManagedDb()">Create PostgreSQL Database</button>
+            </div>
           </div>
-          <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:14px 0 10px;">
-            <input type="text" id="pg-new-name" class="form-input mono" placeholder="database-name" style="width:210px;">
-            <input type="text" id="pg-new-user" class="form-input mono" placeholder="user (default: ps_admin)" style="width:210px;">
-            <button type="button" class="btn btn-sm btn-primary" onclick="createManagedDb()">+ Create Postgres DB</button>
-          </div>
-          <div id="pg-action-msg" class="mono cell-muted" style="font-size:11px;min-height:14px;margin-bottom:8px;"></div>
-          <div class="table-wrap">
-            <table class="data-table">
-              <thead><tr><th>Database</th><th>Status</th><th>Host / Port</th><th>Connection URI</th><th style="text-align:right;">Actions</th></tr></thead>
-              <tbody id="pg-db-tbody"><tr><td colspan="5" class="cell-muted mono" style="text-align:center;padding:14px;">Loading databases...</td></tr></tbody>
-            </table>
-          </div>
-        </div>
+        </aside>
       </section>
 
       <!-- 6. SETTINGS VIEW -->
