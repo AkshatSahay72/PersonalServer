@@ -36,6 +36,11 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
+# Ensure ~/.local/bin is searchable so cloudflared and user tools are found
+_local_bin = str(Path.home() / ".local" / "bin")
+if _local_bin not in os.environ.get("PATH", "").split(os.pathsep):
+    os.environ["PATH"] = _local_bin + os.pathsep + os.environ.get("PATH", "")
+
 # Ensure agent directory is in sys.path for importing node-agent if needed
 AGENT_DIR = BASE_DIR / "agent"
 if str(AGENT_DIR) not in sys.path:
