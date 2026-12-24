@@ -267,7 +267,10 @@ function renderStorageTable() {
 
   let nodeObj = cachedStorageNodes.find(n => n.name === selectedStorageNode || n.node_id === selectedStorageNode);
   const isLocal = !nodeObj || nodeObj.is_local;
-  const isOnline = (nodeObj?.status || "").toUpperCase() === "ONLINE";
+  const isClusterMode = !selectedStorageNode || selectedStorageNode === "auto";
+  const isOnline = isClusterMode
+    ? cachedStorageNodes.some(n => (n.status || "").toUpperCase() === "ONLINE" && n.storage_supported !== false)
+    : ((nodeObj?.status || "").toUpperCase() === "ONLINE");
   const node = selectedStorageNode;
 
   if (items.length === 0) {
@@ -349,8 +352,8 @@ function renderStorageTable() {
             ${!isItemNodeOffline && !isDir ? `<a href="${downloadUrl}" class="btn btn-sm storage-btn-download" download title="Download file" onclick="event.stopPropagation()">Download</a>` : ''}
             ${!isItemNodeOffline && isDir ? `<button class="btn btn-sm storage-btn-zip" onclick="downloadFolderZip(event, decodeURIComponent('${safeJsPath}'), decodeURIComponent('${safeJsNode}'), decodeURIComponent('${safeJsName}'))" title="Download folder as ZIP">ZIP</button>` : ''}
             ${!isItemNodeOffline ? `<button class="btn btn-sm storage-btn-share" data-action="share" data-is-dir="${isDir}" data-path="${encodeURIComponent(itemRelPath)}" onclick="event.stopPropagation(); openShareModal(decodeURIComponent('${safeJsPath}'), ${isDir}, decodeURIComponent('${safeJsNode}'))" title="${isDir ? 'Share folder' : 'Share link'}">Share</button>` : ''}
-            ${!isItemNodeOffline && isOnline ? `<button class="btn btn-sm" onclick="event.stopPropagation(); renameItem(decodeURIComponent('${safeJsPath}'), decodeURIComponent('${safeJsNode}'))" title="Rename">Rename</button>` : ''}
-            ${!isItemNodeOffline && isOnline ? `<button class="btn btn-sm btn-danger" onclick="event.stopPropagation(); deleteItem(decodeURIComponent('${safeJsPath}'), ${isDir}, decodeURIComponent('${safeJsNode}'))" title="Delete">Delete</button>` : ''}
+            ${!isItemNodeOffline ? `<button class="btn btn-sm" onclick="event.stopPropagation(); renameItem(decodeURIComponent('${safeJsPath}'), decodeURIComponent('${safeJsNode}'))" title="Rename">Rename</button>` : ''}
+            ${!isItemNodeOffline ? `<button class="btn btn-sm btn-danger" onclick="event.stopPropagation(); deleteItem(decodeURIComponent('${safeJsPath}'), ${isDir}, decodeURIComponent('${safeJsNode}'))" title="Delete">Delete</button>` : ''}
             <button class="btn btn-sm" onclick="event.stopPropagation(); viewStorageProperties(decodeURIComponent('${safeJsPath}'), ${isDir}, decodeURIComponent('${safeJsNode}'))" title="Item Properties">Props</button>
           </div>
         </td>
