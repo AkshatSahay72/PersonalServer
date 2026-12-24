@@ -117,7 +117,6 @@ public class AlertsOnlyUI {
                     return;
                 }
                 CookieManager cm = CookieManager.getInstance();
-                cm.flush();
                 String cookie = cm.getCookie("https://server.akshatsahay.in/");
                 if (cookie != null && cookie.contains("CF_Authorization=")) {
                     notifier.setCookie(cookie);
@@ -216,12 +215,7 @@ public class AlertsOnlyUI {
         Button tabFix = makeBtn("Fixes", false);
         tabW.setOnClickListener(v -> { showingLogins = false; renderCached(); });
         tabL.setOnClickListener(v -> { showingLogins = true; renderCached(); });
-        tabAuth.setOnClickListener(v -> {
-            notifier.clearSession();
-            CookieManager.getInstance().removeAllCookies(null);
-            CookieManager.getInstance().flush();
-            showSignInWebView();
-        });
+        tabAuth.setOnClickListener(v -> showSignInWebView());
         tabFix.setOnClickListener(v -> showRemoteFixesDialog());
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.rightMargin = dp(6);
