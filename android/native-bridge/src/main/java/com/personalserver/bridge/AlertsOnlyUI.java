@@ -366,8 +366,9 @@ public class AlertsOnlyUI {
                 conn.setConnectTimeout(15000);
                 conn.setReadTimeout(70000);
                 conn.setRequestProperty("Content-Type", "application/json");
+                conn.setRequestProperty("Accept", "application/json");
                 conn.setRequestProperty("Cookie", notifier.getCookie());
-                conn.setRequestProperty("User-Agent", "PersonalServer-Bridge/1.2 RemoteFix");
+                conn.setRequestProperty("User-Agent", notifier.getUserAgent());
                 JSONObject payload = new JSONObject();
                 payload.put("node_id", nodeId);
                 payload.put("action", action);

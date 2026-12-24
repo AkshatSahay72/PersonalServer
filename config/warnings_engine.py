@@ -100,14 +100,37 @@ def _fetch_jwks(team_domain: str) -> List[Dict[str, Any]]:
     now = time.time()
     if _JWKS_CACHE["keys"] and (now - _JWKS_CACHE["ts"]) < _JWKS_TTL_SEC:
         return _JWKS_CACHE["keys"]
+    cache_file = RUNTIME_DIR / "cf_jwks_cache.json"
+    if cache_file.exists():
+        try:
+            cached = json.loads(cache_file.read_text(encoding="utf-8"))
+            if isinstance(cached, dict) and cached.get("keys") and (now - float(cached.get("ts", 0))) < 21600.0:
+                _JWKS_CACHE["ts"] = now
+                _JWKS_CACHE["keys"] = cached["keys"]
+                return cached["keys"]
+        except Exception:
+            pass
     url = f"https://{team_domain}/cdn-cgi/access/certs"
-    req = urllib.request.Request(url, headers={"User-Agent": "PersonalServer-JWT/1.0"})
-    with urllib.request.urlopen(req, timeout=6.0) as resp:
-        body = json.loads(resp.read().decode("utf-8"))
-        keys = body.get("keys") or []
-        _JWKS_CACHE["ts"] = now
-        _JWKS_CACHE["keys"] = keys
-        return keys
+    body = None
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "PersonalServer-JWT/1.0"})
+        with urllib.request.urlopen(req, timeout=6.0) as resp:
+            body = json.loads(resp.read().decode("utf-8"))
+    except Exception:
+        # Fallback to curl on nodes whose Python lacks the ssl module (e.g. Vivo Y31)
+        proc = subprocess.run(["curl", "-sSf", "--max-time", "6", url], capture_output=True, text=True, timeout=8)
+        if proc.returncode == 0 and proc.stdout:
+            body = json.loads(proc.stdout)
+        else:
+            raise RuntimeError(proc.stderr or "curl jwks fetch failed")
+    keys = (body or {}).get("keys") or []
+    _JWKS_CACHE["ts"] = now
+    _JWKS_CACHE["keys"] = keys
+    try:
+        _write_json_atomic(cache_file, {"ts": now, "keys": keys})
+    except Exception:
+        pass
+    return keys
 
 
 def _rsa_pkcs1_v15_sha256_verify(n_b64: str, e_b64: str, message: bytes, signature: bytes) -> bool:
