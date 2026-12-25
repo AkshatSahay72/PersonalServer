@@ -61,4 +61,6 @@ def test_storage_mixin_has_move_copy_and_no_undefined_parsed():
     src = STORAGE_MIXIN.read_text(encoding="utf-8")
     assert '"/storage/copy"' in src and '"/storage/move"' in src
     assert "parsed.query" not in src
+    assert "get_cluster_storage_nodes = app_mod.get_cluster_storage_nodes" in src
+
 

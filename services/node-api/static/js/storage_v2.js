@@ -732,15 +732,19 @@
       wrap.innerHTML = `<span class="detail-label">Cluster Copies & Quick Access</span><span class="detail-value mono">Checking replicas...</span>`;
       grid.appendChild(wrap);
 
-      apiFetch(`/storage/replicas?path=${encodeURIComponent(itemRelPath)}`).then(res => {
-        const holders = (res.holders || []).map(h => `${h.name || h.node_id}${h.replicated ? " (replica)" : ""}`).join(", ") || "Local node";
+      const cleanNode = (nodeOverride && nodeOverride !== "auto") ? nodeOverride : "";
+      const repQuery = cleanNode
+        ? `/storage/replicas?path=${encodeURIComponent(itemRelPath)}&node=${encodeURIComponent(cleanNode)}`
+        : `/storage/replicas?path=${encodeURIComponent(itemRelPath)}`;
+      apiFetch(repQuery).then(res => {
+        const holders = (res.holders || []).map(h => `${h.name || h.node_id}${h.replicated ? " (replica)" : ""}`).join(", ") || "Unavailable";
         const repOn = !!res.replicated;
         wrap.innerHTML = `
           <span class="detail-label">Held on node(s)</span>
           <span class="detail-value mono" style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
             <span>${esc(holders)}</span>
             <button type="button" class="btn btn-sm" onclick="togglePinItem('${esc(itemRelPath)}', ${!!isDir}, ${isPinned})">${isPinned ? "★ Unpin" : "☆ Pin"}</button>
-            ${isDir ? `<button type="button" class="btn btn-sm ${repOn ? "btn-primary" : ""}" onclick="toggleFolderReplication('${esc(itemRelPath)}', ${!repOn})">${repOn ? "2-Copy: ON" : "Keep 2 Copies"}</button>` : ""}
+            ${isDir ? `<button type="button" class="btn btn-sm ${repOn ? "btn-primary" : ""}" onclick="toggleFolderReplication('${esc(itemRelPath)}', ${!repOn}, '${esc(cleanNode)}')">${repOn ? "2-Copy: ON" : "Keep 2 Copies"}</button>` : ""}
           </span>
         `;
       }).catch(() => {
@@ -749,15 +753,17 @@
     };
   }
 
-  window.toggleFolderReplication = async function (relPath, enabled) {
+  window.toggleFolderReplication = async function (relPath, enabled, nodeOverride = "") {
     try {
-      await apiFetch("/storage/replication", {
+      const cleanNode = (nodeOverride && nodeOverride !== "auto") ? nodeOverride : "";
+      const url = cleanNode ? `/storage/replication?node=${encodeURIComponent(cleanNode)}` : "/storage/replication";
+      await apiFetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ path: relPath, enabled: !!enabled })
+        body: JSON.stringify({ path: relPath, enabled: !!enabled, node: cleanNode })
       });
       if (typeof window.viewStorageProperties === "function") {
-        window.viewStorageProperties(relPath, true);
+        window.viewStorageProperties(relPath, true, cleanNode);
       }
     } catch (err) {
       showCustomAlert({ title: "Replication Toggle Failed", message: err.message, isError: true });

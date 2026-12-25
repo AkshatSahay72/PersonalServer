@@ -1160,6 +1160,14 @@ class StorageMixin:
                 self.send_json(401, {"error": "Unauthorized"})
                 return True
             req_path = query.get("path", [""])[0].replace("\\", "/").strip("/")
+            target_node = query.get("node", [""])[0]
+            if target_node and target_node not in ("auto", "cluster"):
+                is_loc, remote_ep = self._app().resolve_target_node_endpoint(target_node)
+                if self.handle_remote_node_status(remote_ep, target_node):
+                    return True
+                if not is_loc and remote_ep:
+                    self.proxy_to_remote_storage(remote_ep, "GET", "/storage/replicas", query)
+                    return True
             ensure_storage_root()
             meta = load_storage_meta(STORAGE_ROOT)
             replicated = meta.get("replicated", [])
@@ -1803,6 +1811,7 @@ class StorageMixin:
         resolve_target_node_endpoint = app_mod.resolve_target_node_endpoint
         resolve_safe_storage_path = app_mod.resolve_safe_storage_path
         ensure_storage_root = app_mod.ensure_storage_root
+        get_cluster_storage_nodes = app_mod.get_cluster_storage_nodes
         if path.startswith("/share/"):
             raw_share_sub = path[len("/share/"):].strip("/")
             parts = raw_share_sub.split("/")
@@ -2231,6 +2240,16 @@ class StorageMixin:
             if not rel_path:
                 self.send_json(400, {"error": "Missing 'path'"})
                 return True
+            target_node_req = query.get("node", [""])[0] or (body.get("node") or "")
+            if target_node_req and target_node_req not in ("auto", "cluster"):
+                is_loc, remote_ep = self._app().resolve_target_node_endpoint(target_node_req)
+                if self.handle_remote_node_status(remote_ep, target_node_req):
+                    return True
+                if not is_loc and remote_ep:
+                    proxy_q = dict(query)
+                    proxy_q["node"] = [target_node_req]
+                    self.proxy_to_remote_storage(remote_ep, "POST", "/storage/replication", proxy_q, json.dumps(body).encode("utf-8"))
+                    return True
             ensure_storage_root()
             meta = load_storage_meta(STORAGE_ROOT)
             replicated = meta.setdefault("replicated", [])
@@ -2245,7 +2264,7 @@ class StorageMixin:
             target_node_name = target_node
             if not target_node:
                 nodes_data = get_cluster_storage_nodes().get("nodes", [])
-                peer = next((n for n in nodes_data if not n.get("is_local") and (n.get("status") or "").upper() == "ONLINE" and n.get("storage_supported", True)), None)
+                peer = next((n for n in nodes_data if not n.get("is_local") and not _is_excluded_storage_node(n) and (n.get("status") or "").upper() == "ONLINE" and n.get("storage_supported", True)), None)
                 if peer:
                     target_node = peer.get("node_id") or peer.get("name")
                     target_node_name = peer.get("name") or target_node
