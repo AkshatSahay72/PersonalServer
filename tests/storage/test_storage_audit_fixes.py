@@ -37,14 +37,16 @@ def test_storage_mixin_binds_ensure_storage_root_and_base_dir():
     assert "ensure_storage_root = app_mod.ensure_storage_root" in del_src
 
     cand_src = ast.get_source_segment(src, methods["_get_eligible_storage_candidates"])
-    assert "app_mod.BASE_DIR" in cand_src
-    assert "app_mod.STORAGE_ROOT" in cand_src
+    assert "_placement_service().get_eligible_candidates()" in cand_src
+    placement_src = (STORAGE_MIXIN.parent / "storage_pkg" / "placement.py").read_text(encoding="utf-8")
+    assert "self.app_mod.BASE_DIR" in placement_src
+    assert "self.app_mod.STORAGE_ROOT" in placement_src
 
 
 def test_excluded_personal_phone_in_storage_mixin():
-    src = STORAGE_MIXIN.read_text(encoding="utf-8")
-    assert '"server-v2334-a531"' in src
-    assert '"10BE3G0GNE0007P"' in src
+    placement_src = (STORAGE_MIXIN.parent / "storage_pkg" / "placement.py").read_text(encoding="utf-8")
+    assert '"server-v2334-a531"' in placement_src
+    assert '"10BE3G0GNE0007P"' in placement_src
 
 
 def test_storage_ui_simplified_and_actions_restored():
@@ -53,14 +55,16 @@ def test_storage_ui_simplified_and_actions_restored():
     assert 'id="storage-node-select"' not in html
     assert 'id="explorer-node-list"' not in html
     assert "isClusterMode" in js
-    assert "window.moveItem" in js
     assert "window.copyItem" in js
+    assert "window.moveItem" not in js
 
 
 def test_storage_mixin_has_move_copy_and_no_undefined_parsed():
     src = STORAGE_MIXIN.read_text(encoding="utf-8")
     assert '"/storage/copy"' in src and '"/storage/move"' in src
     assert '"/storage/relocate"' in src
+    assert "StoragePlacementService" in src
+    assert "StorageTransferService" in src
     assert "parsed.query" not in src
     assert "get_cluster_storage_nodes = app_mod.get_cluster_storage_nodes" in src
 

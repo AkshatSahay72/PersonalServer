@@ -54,65 +54,19 @@ from storage_features import (
 )
 
 
-# Excluded personal phone (never receive automatic storage uploads)
-EXCLUDED_STORAGE_NODES = {"server-v2334-a531"}
-EXCLUDED_STORAGE_SERIALS = {"10BE3G0GNE0007P"}
+from storage_pkg import (
+    EXCLUDED_STORAGE_NODES,
+    EXCLUDED_STORAGE_SERIALS,
+    StoragePlacementService,
+    StorageTransferService,
+    format_storage_bytes_human as _format_storage_bytes_human,
+    is_excluded_storage_node as _is_excluded_storage_node,
+    parse_storage_size_bytes as _parse_storage_size_bytes,
+    parse_storage_used_pct as _parse_storage_used_pct,
+)
+
 # Cache upload_id -> node_id so multi-chunk uploads always hit the same node
 _UPLOAD_NODE_CACHE = {}
-
-
-def _parse_storage_size_bytes(val) -> int:
-    if val is None:
-        return 0
-    if isinstance(val, (int, float)):
-        return max(0, int(val))
-    s = str(val).strip().upper()
-    if not s or s in ("N/A", "-", "UNKNOWN"):
-        return 0
-    m = re.match(r"^([0-9]+(?:\.[0-9]+)?)\s*([KMGTPE]?)(?:I?B)?$", s)
-    if not m:
-        return 0
-    num = float(m.group(1))
-    unit = m.group(2)
-    mult = {
-        "": 1,
-        "K": 1024,
-        "M": 1024 ** 2,
-        "G": 1024 ** 3,
-        "T": 1024 ** 4,
-        "P": 1024 ** 5,
-        "E": 1024 ** 6,
-    }.get(unit, 1)
-    return int(num * mult)
-
-
-def _format_storage_bytes_human(num_bytes: int) -> str:
-    b = float(max(0, num_bytes))
-    for unit in ("B", "KB", "MB", "GB", "TB"):
-        if b < 1024.0 or unit == "TB":
-            return f"{b:.1f} {unit}" if unit != "B" else f"{int(b)} B"
-        b /= 1024.0
-    return f"{b:.1f} TB"
-
-
-def _parse_storage_used_pct(storage_obj: dict) -> float:
-    if not isinstance(storage_obj, dict):
-        return 0.0
-    raw = str(storage_obj.get("used_percent") or storage_obj.get("percent") or "").replace("%", "").strip()
-    try:
-        return float(raw)
-    except Exception:
-        return 0.0
-
-
-def _is_excluded_storage_node(node: dict) -> bool:
-    if not isinstance(node, dict):
-        return False
-    nid = str(node.get("node_id") or "").strip()
-    serial = str(node.get("serial") or "").strip()
-    if nid in EXCLUDED_STORAGE_NODES or serial in EXCLUDED_STORAGE_SERIALS:
-        return True
-    return False
 
 
 class StorageMixin:
@@ -428,117 +382,20 @@ class StorageMixin:
 
 
 
+    def _placement_service(self) -> StoragePlacementService:
+        app_mod = self._app()
+        return StoragePlacementService(app_mod, app_mod.resolve_safe_storage_path)
+
     def _get_eligible_storage_candidates(self) -> list:
         """Return ONLINE, non-excluded, storage-capable nodes with free_bytes and used_pct."""
-        app_mod = self._app()
-        try:
-            nodes_info = app_mod.get_cluster_storage_nodes().get("nodes", [])
-        except Exception:
-            nodes_info = []
-        candidates = []
-        for n in nodes_info:
-            if _is_excluded_storage_node(n):
-                continue
-            if (n.get("status") or "").upper() != "ONLINE":
-                continue
-            if n.get("storage_supported") is False:
-                continue
-            st = n.get("storage") or {}
-            is_loc = bool(n.get("is_local"))
-            used_pct = _parse_storage_used_pct(st)
-            if is_loc:
-                try:
-                    u = shutil.disk_usage(str(app_mod.STORAGE_ROOT if app_mod.STORAGE_ROOT.exists() else app_mod.BASE_DIR))
-                    free_bytes = int(u.free)
-                    used_pct = (u.used / u.total) * 100.0 if u.total > 0 else 0.0
-                except Exception:
-                    free_bytes = _parse_storage_size_bytes(st.get("available"))
-            else:
-                free_bytes = _parse_storage_size_bytes(st.get("available"))
-                if free_bytes <= 0:
-                    total_b = _parse_storage_size_bytes(st.get("total"))
-                    used_b = _parse_storage_size_bytes(st.get("used"))
-                    if total_b > used_b:
-                        free_bytes = total_b - used_b
-            candidates.append({
-                "node_id": n.get("node_id") or "",
-                "name": n.get("name") or n.get("node_id") or "",
-                "is_local": is_loc,
-                "free_bytes": free_bytes,
-                "used_pct": used_pct,
-            })
-        return candidates
+        return self._placement_service().get_eligible_candidates()
 
     def _pick_storage_target_node(self, target_dir_rel: str = "", required_bytes: int = 0):
         """Auto-pick an eligible online node (never excluded personal phone).
 
         Returns (ok: bool, is_local: bool, node_id: str, node_name: str, remote_endpoint: str, error: str).
         """
-        app_mod = self._app()
-        candidates = self._get_eligible_storage_candidates()
-        if not candidates:
-            return False, False, "", "", "", "No online storage node is available to accept this upload."
-
-        fitting = [c for c in candidates if c["used_pct"] < 90.0 and c["free_bytes"] >= max(0, int(required_bytes))]
-        if not fitting:
-            max_free = max((c["free_bytes"] for c in candidates if c["used_pct"] < 90.0), default=0)
-            if max_free <= 0:
-                return False, False, "", "", "", "All online storage nodes are at or above 90% capacity. Uploads are paused."
-            return (
-                False, False, "", "", "",
-                f"No online storage node has enough free space (need {_format_storage_bytes_human(required_bytes)}, "
-                f"largest available is {_format_storage_bytes_human(max_free)})."
-            )
-
-        # Folder affinity: if uploading into an existing folder, keep files together when that node has space.
-        clean_dir = (target_dir_rel or "").strip().strip("/")
-        if clean_dir:
-            enrollment_token = ""
-            ef = app_mod.SECRETS_DIR / "enrollment.token"
-            if ef.exists():
-                try:
-                    enrollment_token = ef.read_text(encoding="utf-8").strip()
-                except Exception:
-                    pass
-            affinity_hits = []
-            for c in fitting:
-                if c["is_local"]:
-                    try:
-                        p = resolve_safe_storage_path(clean_dir)
-                        if p.exists() and p.is_dir():
-                            affinity_hits.append((c, ""))
-                    except Exception:
-                        pass
-                else:
-                    is_loc, ep = app_mod.resolve_target_node_endpoint(c["node_id"])
-                    if is_loc or not ep or ep in ("INVALID", "OFFLINE", "UNSUPPORTED"):
-                        continue
-                    try:
-                        url = f"{ep.rstrip('/')}/storage/list?path={urllib.parse.quote(clean_dir)}"
-                        hdrs = {"User-Agent": "PersonalServer-ClusterStorage/1.0"}
-                        if enrollment_token:
-                            hdrs["Authorization"] = f"Bearer {enrollment_token}"
-                        req = urllib.request.Request(url, headers=hdrs)
-                        with urllib.request.urlopen(req, timeout=2.5) as resp:
-                            if resp.status == 200:
-                                affinity_hits.append((c, ep))
-                    except Exception:
-                        continue
-            if affinity_hits:
-                affinity_hits.sort(key=lambda pair: pair[0]["free_bytes"], reverse=True)
-                chosen, ep = affinity_hits[0]
-                return True, chosen["is_local"], chosen["node_id"], chosen["name"], ep, ""
-
-        # Otherwise pick the eligible online node with the most free space.
-        fitting.sort(key=lambda c: c["free_bytes"], reverse=True)
-        for chosen in fitting:
-            if chosen["is_local"]:
-                return True, True, chosen["node_id"], chosen["name"], "", ""
-            is_loc, ep = app_mod.resolve_target_node_endpoint(chosen["node_id"])
-            if not is_loc and ep and ep not in ("INVALID", "OFFLINE", "UNSUPPORTED"):
-                return True, False, chosen["node_id"], chosen["name"], ep, ""
-
-        return False, False, "", "", "", "No reachable online storage node could be contacted for this upload."
+        return self._placement_service().pick_target_node(target_dir_rel, required_bytes)
 
     def handle_remote_node_status(self, remote_endpoint, target_node):
         """
@@ -2919,54 +2776,8 @@ class StorageMixin:
                 self.send_json(403, {"error": str(e)})
                 return True
 
-            if dest_item.resolve() == src_item.resolve():
-                self.send_json(409, {"error": "Destination already exists (same as source)"})
-                return True
-            if src_item.is_dir() and src_item.resolve() in dest_item.resolve().parents:
-                self.send_json(400, {"error": "Cannot copy or move a folder into itself"})
-                return True
-            # Never overwrite on a name clash
-            if dest_item.exists():
-                self.send_json(409, {"error": f"Destination already exists: {dest_rel}"})
-                return True
-
-            try:
-                dest_item.parent.mkdir(parents=True, exist_ok=True)
-                if src_item.is_dir():
-                    shutil.copytree(src_item, dest_item)
-                    # Verify every file copied with matching size before removing source
-                    for root, _dirs, files in os.walk(src_item):
-                        rel_root = Path(root).relative_to(src_item)
-                        for fn in files:
-                            sf = Path(root) / fn
-                            df = dest_item / rel_root / fn
-                            if not df.exists() or df.stat().st_size != sf.stat().st_size:
-                                raise RuntimeError(f"Destination verification failed for {rel_root / fn}")
-                    if is_move:
-                        shutil.rmtree(src_item)
-                else:
-                    shutil.copy2(src_item, dest_item)
-                    if not dest_item.exists() or dest_item.stat().st_size != src_item.stat().st_size:
-                        raise RuntimeError("Destination verification failed (size mismatch)")
-                    if is_move:
-                        src_item.unlink()
-
-                self.send_json(200, {
-                    "status": "moved" if is_move else "copied",
-                    "from": str(src_item.relative_to(STORAGE_ROOT)).replace("\\", "/"),
-                    "to": dest_rel,
-                })
-            except Exception as e:
-                # If verification failed, clean up partial destination only; never touch source.
-                try:
-                    if dest_item.exists() and not src_item.resolve() == dest_item.resolve():
-                        if dest_item.is_dir():
-                            shutil.rmtree(dest_item, ignore_errors=True)
-                        else:
-                            dest_item.unlink(missing_ok=True)
-                except Exception:
-                    pass
-                self.send_json(500, {"error": f"{'Move' if is_move else 'Copy'} failed: {e}"})
+            status_code, payload = StorageTransferService(STORAGE_ROOT).copy_or_move_local(src_item, dest_item, is_move)
+            self.send_json(status_code, payload)
             return True
 
         # 3c. Storage Subsystem: POST /storage/relocate (verified cross-node move)

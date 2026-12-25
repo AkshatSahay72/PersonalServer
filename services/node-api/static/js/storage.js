@@ -835,34 +835,6 @@ async function handleCreateFolder() {
   }
 }
 
-// Move item to another folder (never overwrites on name clash)
-window.moveItem = async function (itemRelPath, isDir, nodeOverride = "") {
-  const dest = await showCustomPrompt({
-    title: `Move ${isDir ? 'Folder' : 'File'}`,
-    label: "Destination folder (relative path, e.g. Docs/Archive)",
-    initialValue: currentPath || "",
-    confirmText: "Move",
-    validate: (val) => {
-      if (val && val.includes("..")) return "Invalid path.";
-      return "";
-    }
-  });
-  if (dest === null) return;
-  const targetNode = nodeOverride || selectedStorageNode || "";
-  const url = targetNode ? `/storage/move?node=${encodeURIComponent(targetNode)}` : `/storage/move`;
-  const cleanDest = dest.trim().replace(/^\/+|\/+$/g, "");
-  try {
-    await apiFetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ path: itemRelPath, dest: cleanDest ? `${cleanDest}/` : "", node: targetNode })
-    });
-    loadStorage(currentPath, selectedStorageNode, false);
-  } catch (err) {
-    showCustomAlert({ title: "Move Failed", message: err.message, isError: true });
-  }
-};
-
 // Copy item to another folder (never overwrites on name clash)
 window.copyItem = async function (itemRelPath, isDir, nodeOverride = "") {
   const dest = await showCustomPrompt({
