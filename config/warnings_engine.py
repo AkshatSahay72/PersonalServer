@@ -310,6 +310,48 @@ def _prune_old_warnings(wmap: Dict[str, Any]) -> None:
         wmap.pop(k, None)
 
 
+def parse_user_agent_label(user_agent: str) -> str:
+    """Return a stable, human-readable 'Browser on OS' label from a User-Agent string."""
+    ua = (user_agent or "").strip()
+    low = ua.lower()
+    if not ua:
+        return "Unknown device"
+    if "personalserver" in low or ("wv)" in low and "android" in low):
+        browser = "Bridge App"
+    elif "edg/" in low or "edge/" in low:
+        browser = "Edge"
+    elif "opr/" in low or "opera" in low:
+        browser = "Opera"
+    elif "chrome/" in low and "chromium" not in low:
+        browser = "Chrome"
+    elif "firefox/" in low:
+        browser = "Firefox"
+    elif "safari/" in low and "chrome/" not in low:
+        browser = "Safari"
+    elif "curl/" in low:
+        browser = "curl"
+    elif "python" in low:
+        browser = "Python client"
+    else:
+        browser = "Browser"
+
+    if "android" in low:
+        os_name = "Android"
+    elif "iphone" in low:
+        os_name = "iPhone"
+    elif "ipad" in low:
+        os_name = "iPad"
+    elif "windows" in low:
+        os_name = "Windows"
+    elif "mac os x" in low or "macintosh" in low:
+        os_name = "macOS"
+    elif "linux" in low:
+        os_name = "Linux"
+    else:
+        os_name = "Unknown OS"
+    return f"{browser} on {os_name}"
+
+
 def record_login_activity(
     email: str,
     ip: str,
@@ -317,9 +359,14 @@ def record_login_activity(
     user_agent: str,
     source: str = "dashboard",
 ) -> Dict[str, Any]:
-    """Logs login (no tokens!), retains 90 days, warns on new device or country."""
+    """Logs login (no tokens!), retains 90 days, warns on new device family or country.
+
+    Device ID is keyed on email + parsed browser/OS family so ISP IPv6 privacy
+    rotation or Wi-Fi/mobile switching does not generate phantom alerts.
+    """
     now = _now_iso()
-    raw_id = f"{email}|{ip}|{user_agent[:120]}"
+    device_label = parse_user_agent_label(user_agent)
+    raw_id = f"{(email or 'unknown').lower()}|{device_label}"
     device_id = hashlib.sha256(raw_id.encode("utf-8")).hexdigest()[:12]
     with _LOCK:
         trusted = _read_json(TRUSTED_FILE, {"devices": {}})
@@ -329,7 +376,9 @@ def record_login_activity(
 
         seen_before = any(e.get("device_id") == device_id for e in events)
         known_countries = {e.get("country") for e in events if e.get("country")}
+        tentry = tmap.get(device_id) if isinstance(tmap.get(device_id), dict) else None
         is_trusted = device_id in tmap
+        custom_name = str((tentry or {}).get("name") or "").strip()
         is_new_country = bool(country and known_countries and country not in known_countries)
 
         ev = {
@@ -338,6 +387,8 @@ def record_login_activity(
             "ip": ip or "",
             "country": country or "",
             "user_agent": (user_agent or "")[:180],
+            "device_label": device_label,
+            "device_name": custom_name,
             "device_id": device_id,
             "source": source,
             "trusted": is_trusted,
@@ -348,20 +399,21 @@ def record_login_activity(
         logins_db["events"] = [e for e in events if (_parse_iso(e.get("timestamp")) or datetime.now(timezone.utc)) >= cutoff][-500:]
         _write_json_atomic(LOGINS_FILE, logins_db)
 
+    where = ", ".join(p for p in (country or "", ip or "") if p) or "unknown location"
     if ev["new_device"]:
         upsert_warning(
             key=f"login:device:{device_id}",
             severity="warning",
-            summary=f"New device login ({email or 'unknown'} from {ip or 'unknown'})",
+            summary=f"New device login: {custom_name or device_label} — {email or 'unknown'} ({where})",
             node="access",
-            manual_step="Review in Warnings -> Login Activity and click Mark trusted if it was you.",
+            manual_step="Review in Warnings -> Login Activity and click Mark trusted (or Rename) if it was you.",
             category="security",
         )
     if is_new_country:
         upsert_warning(
             key=f"login:country:{country}",
             severity="critical",
-            summary=f"Login from new country: {country} ({email or 'unknown'})",
+            summary=f"Login from new country: {country} on {custom_name or device_label} ({email or 'unknown'}, {ip or 'unknown'})",
             node="access",
             manual_step="Verify this login immediately in Warnings -> Login Activity.",
             category="security",
@@ -369,19 +421,44 @@ def record_login_activity(
     return ev
 
 
-def mark_device_trusted(device_id: str) -> Dict[str, Any]:
+def mark_device_trusted(device_id: str, custom_name: str = "") -> Dict[str, Any]:
+    clean_name = (custom_name or "").strip()[:60]
     with _LOCK:
         trusted = _read_json(TRUSTED_FILE, {"devices": {}})
-        trusted.setdefault("devices", {})[device_id] = {"trusted_at": _now_iso()}
+        tmap = trusted.setdefault("devices", {})
+        rec = tmap.get(device_id) if isinstance(tmap.get(device_id), dict) else {}
+        rec["trusted_at"] = rec.get("trusted_at") or _now_iso()
+        if clean_name:
+            rec["name"] = clean_name
+        tmap[device_id] = rec
         _write_json_atomic(TRUSTED_FILE, trusted)
         logins_db = _read_json(LOGINS_FILE, {"version": 1, "events": []})
         for ev in logins_db.get("events", []):
             if ev.get("device_id") == device_id:
                 ev["trusted"] = True
                 ev["new_device"] = False
+                if clean_name:
+                    ev["device_name"] = clean_name
         _write_json_atomic(LOGINS_FILE, logins_db)
     resolve_warning(f"login:device:{device_id}")
-    return {"device_id": device_id, "trusted": True}
+    return {"device_id": device_id, "trusted": True, "name": rec.get("name", "")}
+
+
+def rename_login_device(device_id: str, custom_name: str) -> Dict[str, Any]:
+    clean_name = (custom_name or "").strip()[:60]
+    with _LOCK:
+        trusted = _read_json(TRUSTED_FILE, {"devices": {}})
+        tmap = trusted.setdefault("devices", {})
+        rec = tmap.get(device_id) if isinstance(tmap.get(device_id), dict) else {}
+        rec["name"] = clean_name
+        tmap[device_id] = rec
+        _write_json_atomic(TRUSTED_FILE, trusted)
+        logins_db = _read_json(LOGINS_FILE, {"version": 1, "events": []})
+        for ev in logins_db.get("events", []):
+            if ev.get("device_id") == device_id:
+                ev["device_name"] = clean_name
+        _write_json_atomic(LOGINS_FILE, logins_db)
+    return {"device_id": device_id, "name": clean_name}
 
 
 def evaluate_live_warnings() -> List[Dict[str, Any]]:

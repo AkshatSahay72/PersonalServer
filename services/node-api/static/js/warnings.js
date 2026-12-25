@@ -119,22 +119,29 @@ function renderWarningsPage() {
     if (!logins.length) {
       loginsBody.innerHTML = `<tr><td colspan="7" class="cell-muted" style="text-align:center; padding:20px;">No login events recorded yet.</td></tr>`;
     } else {
-      loginsBody.innerHTML = logins.map(ev => `
+      loginsBody.innerHTML = logins.map(ev => {
+        const displayDev = ev.device_name || ev.device_label || ev.user_agent || "-";
+        const subDev = (ev.device_name && ev.device_label) ? `<div class="cell-muted" style="font-size:11px;">${_wEsc(ev.device_label)}</div>` : "";
+        return `
         <tr>
           <td class="mono cell-muted">${_wEsc(_wFmtTime(ev.timestamp))}</td>
           <td class="mono">${_wEsc(ev.email || "-")}</td>
           <td class="mono cell-muted">${_wEsc(ev.ip || "-")}</td>
           <td class="mono cell-muted">${_wEsc(ev.country || "-")}</td>
-          <td class="cell-muted" style="max-width:220px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${_wEsc(ev.user_agent || "")}">${_wEsc(ev.user_agent || "-")}</td>
+          <td style="max-width:240px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${_wEsc(ev.user_agent || "")}">
+            <strong>${_wEsc(displayDev)}</strong>${subDev}
+          </td>
           <td class="mono cell-muted">${_wEsc(ev.device_id || "-")}</td>
-          <td style="text-align:right;">
+          <td style="text-align:right; white-space:nowrap;">
+            <button type="button" class="btn btn-sm" onclick="renameLoginDevice('${_wEsc(ev.device_id)}', '${_wEsc(ev.device_name || ev.device_label || "")}')">Rename</button>
             ${ev.trusted
-              ? `<span class="text-online mono">Trusted</span>`
-              : `<button type="button" class="btn btn-sm" onclick="trustLoginDevice('${_wEsc(ev.device_id)}')">Mark trusted</button>`
+              ? `<span class="text-online mono" style="margin-left:6px;">Trusted</span>`
+              : `<button type="button" class="btn btn-sm" style="margin-left:6px;" onclick="trustLoginDevice('${_wEsc(ev.device_id)}', '${_wEsc(ev.device_name || ev.device_label || "")}')">Mark trusted</button>`
             }
           </td>
         </tr>
-      `).join("");
+      `;
+      }).join("");
     }
   }
 }
@@ -152,15 +159,32 @@ window.ackWarning = async function (key) {
   }
 };
 
-window.trustLoginDevice = async function (deviceId) {
+window.trustLoginDevice = async function (deviceId, suggestedName = "") {
+  const customName = prompt("Optional custom name for this device (e.g. HP Laptop, Akshat's Vivo):", suggestedName || "");
+  if (customName === null) return;
   try {
     await apiFetch("/api/logins/trust", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ device_id: deviceId })
+      body: JSON.stringify({ device_id: deviceId, name: customName.trim() })
     });
     await window.refreshWarningsBadge();
   } catch (err) {
     alert(`Failed to trust device: ${err.message}`);
+  }
+};
+
+window.renameLoginDevice = async function (deviceId, currentName = "") {
+  const customName = prompt("Custom name for this device:", currentName || "");
+  if (customName === null) return;
+  try {
+    await apiFetch("/api/logins/rename", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ device_id: deviceId, name: customName.trim() })
+    });
+    await window.refreshWarningsBadge();
+  } catch (err) {
+    alert(`Failed to rename device: ${err.message}`);
   }
 };

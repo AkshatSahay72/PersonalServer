@@ -1150,8 +1150,8 @@ document.getElementById('cmd-box').textContent = code
             self.send_json(code, res)
             return
 
-        if path in ("/api/warnings/ack", "/api/logins/trust", "/api/alerts/test"):
-            from config.warnings_engine import verify_cf_access_jwt, acknowledge_warning, mark_device_trusted, upsert_warning, resolve_warning
+        if path in ("/api/warnings/ack", "/api/logins/trust", "/api/logins/rename", "/api/alerts/test"):
+            from config.warnings_engine import verify_cf_access_jwt, acknowledge_warning, mark_device_trusted, rename_login_device, upsert_warning, resolve_warning
             jwt_hdr = (self.headers.get("Cf-Access-Jwt-Assertion") or "").strip()
             if jwt_hdr:
                 ok, _claims, reason = verify_cf_access_jwt(jwt_hdr)
@@ -1178,7 +1178,14 @@ document.getElementById('cmd-box').textContent = code
                 if not did:
                     self.send_json(400, {"error": "Missing 'device_id'"})
                     return
-                self.send_json(200, mark_device_trusted(did))
+                self.send_json(200, mark_device_trusted(did, str(body.get("name") or "")))
+                return
+            if path == "/api/logins/rename":
+                did = str(body.get("device_id") or "").strip()
+                if not did:
+                    self.send_json(400, {"error": "Missing 'device_id'"})
+                    return
+                self.send_json(200, rename_login_device(did, str(body.get("name") or "")))
                 return
             if path == "/api/alerts/test":
                 if body.get("resolve"):
