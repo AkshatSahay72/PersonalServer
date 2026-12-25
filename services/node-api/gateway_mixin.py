@@ -280,6 +280,14 @@ class GatewayMixin:
                 self.close_connection = True
             return
         except Exception as initial_err:
+            # A slow/unreachable target device during live-call or hardware RPC is NOT a cluster quorum failure.
+            is_timeout = isinstance(initial_err, (TimeoutError, socket.timeout)) or "timed out" in str(initial_err).lower()
+            if is_timeout and ("/live-call/" in subpath or "/hardware/" in subpath):
+                self.send_json(504, {
+                    "error": "Target node did not respond in time. Check that the Native Bridge service is running on that device.",
+                    "status": "timeout",
+                })
+                return
             # Trigger HA master auto-discovery across candidate controller URLs
             try:
                 from config.ha_manager import find_active_leader, DEFAULT_CLUSTER_VOTERS

@@ -1621,7 +1621,7 @@ a:hover {
 .app-storage-metrics { display: flex; flex-direction: column; align-items: flex-end; font-size: 12px; flex-shrink: 0; }
 .app-storage-details { padding: 10px 12px; border-top: 1px solid var(--border-subtle, #21262d); background: rgba(0,0,0,0.2); }
 
-/* App Storage — Minimal Windows File Explorer "Details" View */
+/* App Storage ï¿½ Minimal Windows File Explorer "Details" View */
 .app-dt-shell {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -3117,6 +3117,10 @@ input:checked + .toggle-slider:before {
 }
 
 .call-placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
   text-align: center;
   padding: 32px;
 }
