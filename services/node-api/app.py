@@ -191,10 +191,25 @@ def get_cluster_storage_nodes():
                             used_val, rest = hb_st.split("/", 1)
                             total_val = rest.split()[0] if " " in rest else rest
                             pct_val = rest.split("(")[1].rstrip(")") if "(" in rest else ""
+                            avail_val = "-"
+                            try:
+                                def _sz_b(s):
+                                    s = str(s).strip().upper()
+                                    for suf, m in (("TB", 1024**4), ("T", 1024**4), ("GB", 1024**3), ("G", 1024**3), ("MB", 1024**2), ("M", 1024**2), ("KB", 1024), ("K", 1024)):
+                                        if s.endswith(suf):
+                                            return float(s[:-len(suf)]) * m
+                                    return float(s)
+                                diff_b = max(0.0, _sz_b(total_val) - _sz_b(used_val))
+                                if diff_b >= 1024**3:
+                                    avail_val = f"{diff_b / (1024**3):.1f}G"
+                                elif diff_b >= 1024**2:
+                                    avail_val = f"{diff_b / (1024**2):.0f}M"
+                            except Exception:
+                                pass
                             storage_obj = {
                                 "total": total_val,
                                 "used": used_val,
-                                "available": "41G" if "50G" in total_val else "-",
+                                "available": avail_val,
                                 "used_percent": pct_val
                             }
                         except Exception:

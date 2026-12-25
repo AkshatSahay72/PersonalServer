@@ -455,6 +455,11 @@ class StorageMixin:
                     free_bytes = _parse_storage_size_bytes(st.get("available"))
             else:
                 free_bytes = _parse_storage_size_bytes(st.get("available"))
+                if free_bytes <= 0:
+                    total_b = _parse_storage_size_bytes(st.get("total"))
+                    used_b = _parse_storage_size_bytes(st.get("used"))
+                    if total_b > used_b:
+                        free_bytes = total_b - used_b
             candidates.append({
                 "node_id": n.get("node_id") or "",
                 "name": n.get("name") or n.get("node_id") or "",
