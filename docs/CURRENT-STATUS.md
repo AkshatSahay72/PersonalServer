@@ -1,10 +1,10 @@
 # PersonalServer — Current System Status & Verification Baseline
 
-**Document Version:** 1.2.0  
-**Verification Date:** December 24, 2026  
-**Active Branch:** `development` / `main`  
+**Document Version:** 1.3.0  
+**Verification Date:** December 25, 2026  
+**Active Branch:** `development` / `main` (`9e18422`)  
 
-> **Dec 24, 2026 Snapshot:** 3-node HA quorum (**Vivo Y31**, **Realme 5 Pro**, **Mint Laptop / HP 14s** on `/mnt/DATA`) independent of Vivo V2334 · Fixed Tailscale ADB `:5555` (`scripts/adb_remote.py`) · Failsafe v2 (`start.sh` manages `controller.py` & `sshd`, Mint `ps-watchdog.timer` 30s + `Linger=yes` + `HandleLidSwitch=ignore`, Android `Termux:Boot` + 60s `ps-android-watchdog`, `RecoveryCoordinator` 15s cooldown) · Live Call WebSocket stability (`7796741`) · Hardware Phases 1–3 & Spatial Stages 1–2 + 2D Room Map implemented and verified (UI archived at `1658474`, zero background resource use).
+> **Dec 25, 2026 Snapshot:** 3-node HA quorum (**Mint HP 14s** on `/mnt/DATA`, **Vivo Y31**, **Realme 5 Pro**) on `main` @ `9e18422` · **Vivo V2334** (`10BE3G0GNE0007P`) operates in **Alerts only** mode and is excluded from cluster updates, offline warnings, and storage placement · Bridge APK **`v1.2.4 (16)`** (non-debuggable, permanent signing key outside Git, accessibility `Bound` on Y31 & Realme) · Daily encrypted backups + SSH/ADB fallbacks verified · **Storage v2** simplified to unified cluster view (`384.2 GB free`), automatic placement with folder affinity, verified `copy`/`move`/`relocate` (**Change Node** in Properties), and `/storage/replicas` + `/storage/replication` proxying verified live.
 
 ---
 
@@ -12,10 +12,11 @@
 
 | Node ID | Physical Device | OS & Platform | Location | Cluster Role | Tailscale IP | Operational Status |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **`server-v2334-a531`** | Vivo V2334 | Android 16 (API 36), ARM64 | Punjab (Local) | Experimental CCTV & Sensor Node | `100.113.234.61:8080` | **ONLINE (HTTP 200)** — Node API PID 21659, Worker PID 21834 |
-| **`server-y31-b842`** | Vivo Y31 | Android 11 (API 30), ARM64 | Gujarat (Remote) | Active Leader Controller | `100.85.108.5:8000` | **ONLINE** — Leader Lease Active |
-| **`server-r5p-c913`** | Realme 5 Pro | Android 11 (API 30), ARM64 | Gujarat (Remote) | Standby Controller & Worker | `100.73.52.72:8000` | **ONLINE** — Standby Replicating |
-| **`server-win-dev`** (`aki-loq`) | Windows 11 Laptop | Windows 11 x86_64 | Punjab (Local) | On-Demand Heavy-Compute, Build & Docker Worker | `100.120.251.42` | **ONLINE (Tailscale)** |
+| **`server-mint-hp14s`** | HP 14s Laptop | Linux Mint x86_64 | Punjab | Primary Node API / Docker (`/mnt/ps-docker`) / Watchdog | `100.115.49.74:8080` | **ONLINE (`HEALTH=200`, `9e18422`)** |
+| **`server-5387a86bf36116b1`** | Vivo Y31 | Android 11 (API 30), ARM64 | Gujarat (Remote) | Cluster Node (Bridge `v1.2.4`, Accessibility `Bound`) | `100.85.108.5:8080` | **ONLINE (`HEALTH=200`, `9e18422`)** |
+| **`server-95bad5ff01424d4c8d184330d6d2e394`** | Realme 5 Pro | Android 11 (API 30), ARM64 | Gujarat (Remote) | Cluster Node (Bridge `v1.2.4`, Accessibility `Bound`) | `100.73.52.72:8080` | **ONLINE (`HEALTH=200`, `9e18422`)** |
+| **`server-win-c03532e6881c`** (`aki-loq`) | Windows 11 Laptop | Windows 11 x86_64 | Punjab (Local) | On-Demand Heavy-Compute, Build & Docker Worker | `100.120.251.42` | **ONLINE (Tailscale)** |
+| **`server-v2334-a531`** | Vivo V2334 (`10BE3G0GNE0007P`) | Android 16 (API 36), ARM64 | Punjab (Personal) | **Alerts only** (excluded from node updates, warnings, storage) | USB / Cloudflare Access | **PERSONAL PHONE (Excluded from cluster)** |
 
 ---
 
@@ -89,9 +90,18 @@ Implemented and verified in December 2026 (`4e25141` through `639a2f1`):
 
 ---
 
-## 4. Known Gaps & In-Flight Priorities
+### 3.7 December 25, 2026: Storage Simplification, Audit Fixes & Cross-Node Relocation
+Verified live on `main` @ `9e18422`:
+- **Unified Simplified UI (`b7eb45a`, `b92c9e4`, `9e18422`):** Sidebar & mobile start screen limited to **Home**, **Recent**, **Pinned**, **Shared links**, **Trash**; removed `Storage: Auto` dropdown, **Large files**, **App Storage**, **Add shortcut**, and **Nodes** list. Restored row actions (`ZIP`/`Preview`/`Download`, `Share`, `Copy`, `Rename`, `Delete`, `Props`) in cluster mode and added a dedicated **Change Node** row in **Properties**.
+- **Automatic Placement & Remote Free Space (`b7eb45a`, `de77f27`):** `_pick_storage_target_node()` excludes `server-v2334-a531` (`10BE3G0GNE0007P`), skips offline/`>= 90%` full nodes, keeps files in existing folders on the same node, and caches multi-chunk `upload_id` targets. Fixed `get_cluster_storage_nodes()` to compute remote `available` from `total - used` (**`384.2 GB free`** combined).
+- **Verified Copy, Move & Cross-Node Relocate (`60719bd`, `6f0007f`):** Added `POST /storage/copy`, `POST /storage/move`, and `POST /storage/relocate` with no-overwrite (`409`) and verify-before-delete guarantees. Verified `Mint ↔ Vivo Y31` round-trip relocation live on temporary `ps_reloc_tmp`.
+- **Audit Fixes & Cleanup (`4300d51`, `7b82592`, `ef8fe9d`):** Fixed missing `ensure_storage_root`, `BASE_DIR`, and `get_cluster_storage_nodes` bindings in `handle_storage_post`/`handle_storage_delete`; fixed undefined `parsed.query` in `handle_storage_delete`; proxied `/storage/replicas` and `/storage/replication` to holding nodes; revoked leftover share `THB8F4WWZyMQSSfU6bcs_w`; backed up storage metadata (`storage_meta_backup_20261224T235915Z.tar.gz`).
+- **Regression Tests:** `tests/storage/test_storage_audit_fixes.py` (**5 passed in 0.20s**).
 
-1. **Domain & Route Management UI (M6 — Top Priority):** Add a "Domains" tab in the Operations Console and dynamic `Host`/path routing in `router/` (`something.akshatsahay.in`, `akshatsahay.in/hello`) with Cloudflare as the core namespace.
-2. **Storage Engine & Process Hygiene (M3A):** Complete SQLite WAL migration, bounded 5MB log rotation, monotonic HA consensus timers, and `run_tests.py` sync.
-3. **Gujarat Multi-Node Rollout (M2 — Scheduled After Dec 24):** Updated Native Bridge APK (`PersonalServerNativeBridge-debug.apk` with `FLASH_MODE_TORCH` + loudspeaker `USAGE_MEDIA` routing) is staged on Vivo Y31 (`~/PersonalServer/`); physical APK install on Vivo Y31/Realme 5 Pro and Vivo V2334 unenrollment will run after Dec 24. Meanwhile, server/cluster features continue via SSH (`sshd`).
-4. **Application Deployment Subsystem (M4):** Resolve application deployment lifecycle issues in `controller/deployment_manager.py` and verify multi-runtime rollbacks.
+---
+
+## 4. Known Gaps & Next Planned Phase
+
+1. **SQLite WAL & Monotonic HA (M3A Finish):** Migrate core JSON stores (`nodes`, `jobs`, `apps`, `leases`) to `sqlite3` WAL mode and switch HA lease timers in `config/ha_manager.py` to `time.monotonic()`.
+2. **Remaining Live QA:** Run Desktop (`1280×800`) + Mobile (`360×800`) Storage UI browser verification (needs Chrome remote debugging enabled at `chrome://inspect/#remote-debugging`), plus controlled fault-injection tests (offline node, full node `>= 90%`, leader change during upload, share expiry rollover).
+3. **Hardware Expansion & Edge AI (M5 — Future):** Onboard Raspberry Pi 5 (Ethernet + UPS) as always-on HA anchor, benchmark local SLM inference (`llama.cpp`), and optionally revisit archived ESP32-S3 / mmWave spatial sensing hardware.

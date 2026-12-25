@@ -1,13 +1,20 @@
 # PersonalServer — Product Roadmap & Milestone Tracking
 
 **Authoritative Roadmap**  
-**Last Updated:** December 24, 2026
+**Last Updated:** December 25, 2026
 
 ---
 
-## Live Status Snapshot (December 24, 2026)
-- **Completed & Verified Live:** `M0`, `M1`, `M2` (Mint HP 14s on `/mnt/DATA`, Vivo Y31 & Realme 5 Pro updated APK v1.1.0+, 3-node HA quorum independent of Vivo V2334), `M3A`, `M3B`, `M4` (rollback fix), `M6` (Domains & Routes UI on `akshatsahay.in`), Live Call stability (`7796741`), Remote Tailscale ADB `:5555` (`scripts/adb_remote.py`), Failsafe v2 (`617dbf4` + Mint `systemd` & `ps-watchdog.timer`), Hardware Phases 1–3 (`f352b15`, `a70aaa4`, `33af8f8`), and Spatial Stages 1–2 (`983d3cb`, `bac83eb`) + 2D Room Map UI.
-- **Future Hardware Expansion (`M5`):** Raspberry Pi 5 HA anchor, ESP32-S3 Wi-Fi CSI / HLK-LD2450 24 GHz mmWave radar nodes, and local SLM inference (`llama.cpp`).
+## Live Status Snapshot (December 25, 2026)
+- **Completed & Verified Live (`main` @ `9e18422`):**
+  - `M0`, `M1`, `M2` (Mint HP 14s on `/mnt/DATA`, Vivo Y31 & Realme 5 Pro on Bridge `v1.2.4 (16)` non-debuggable APK, accessibility `Bound` on both, 3-node HA quorum independent of personal phone Vivo V2334 / `10BE3G0GNE0007P`).
+  - `M3A` (partial: bounded 5 MB log rotation, `failsafe_watchdog.sh` with exponential backoff + self-guard timers, encrypted daily backups `backup_cluster.py` + `restore_node.py` verified on both Y31 & Realme, disk usage guards 80%/90%; SQLite WAL & monotonic HA still optional/planned).
+  - `M3B` (Maintenance tab, shared Warnings & Login Activity engine `config/warnings_engine.py`, `AlertsOnlyUI` in `com.personalserver.bridge`, global CF Access RS256 JWT enforcement on `Cf-Ray`/proxied headers, SSH/ADB remote action fallbacks).
+  - `M4` (Docker on Mint `/mnt/ps-docker`, udocker on phones, rollback fix, `akshatsahay.in/app/*` routing).
+  - `M6` (Domains & Routes UI on `akshatsahay.in`).
+  - **Storage v2 Simplification & Audit (Dec 25, 2026):** Unified cluster view (`GET /storage/cluster/list`), simplified sidebar (`Home`, `Recent`, `Pinned`, `Shared links`, `Trash`), automatic placement (`_pick_storage_target_node()` with folder affinity, `< 90%` guard, and personal-phone exclusion), remote free-space calculation (`384.2 GB free` across cluster), verified `POST /storage/copy`, `POST /storage/move`, and cross-node `POST /storage/relocate` (**Change Node** row in Properties), fixed `ensure_storage_root` / `BASE_DIR` / `get_cluster_storage_nodes` / `parsed.query` bugs, and verified `/storage/replicas` & `/storage/replication` proxying (`tests/storage/test_storage_audit_fixes.py`).
+  - Live Call WebSocket stability (`7796741`), Remote Tailscale ADB `:5555` (`scripts/adb_remote.py`), Hardware Phases 1–3, and Spatial Stages 1–2 (UI archived, zero background resource use).
+- **Next Planned Phase (`M5` & Remaining Hardening):** See [Next Planned Phase & Features](#next-planned-phase--features) below.
 - **Details:** See [remote-adb-and-hardware.md](operations/remote-adb-and-hardware.md).
 
 ---
@@ -16,30 +23,28 @@
 
 ```mermaid
 flowchart LR
-    DONE["Completed:<br/>M0, M1, WebSocket Live Call,<br/>Storage/Preview/PIN Share,<br/>akshatsahay.in Migration"] --> M6["Top Next Priority:<br/>Domain & Route Management UI<br/>(Cloudflare + Local Router)"]
-    M6 --> M3A["M3A: SQLite WAL &<br/>Process Hygiene"]
-    M3A --> M2["M2: Gujarat Rollout &<br/>Free Vivo V2334"]
-    M2 --> M3B["M3B: Maintenance Tab &<br/>Staggered Cron"]
-    M3B --> M4["M4: Deployment Pipeline<br/>(Bug Fixes)"]
-    M4 --> M5["M5: Hardware Additions<br/>(Pi 5 / aki-loq Compute / SLMs)"]
+    DONE["Completed:<br/>M0, M1, M2, M4, M6,<br/>Alerts & Bridge v1.2.4,<br/>Storage v2 & Cross-Node Relocate"] --> NEXT["Next Hardening:<br/>SQLite WAL, Monotonic HA,<br/>Real-Browser & Fault Tests"]
+    NEXT --> M5["M5: Hardware Expansion<br/>(Raspberry Pi 5 Anchor,<br/>Wi-Fi CSI / mmWave, Local SLMs)"]
 ```
 
 ---
 
-## Top Priority (Next Up)
+## Next Planned Phase & Features
 
-### Milestone M6: Cloudflare-Backed Domain & Route Management UI
-- **Objective:** Provide a simple Web Operations Console UI (**Domains** tab) to create and manage custom subdomains (`<name>.akshatsahay.in`) and path routes (`akshatsahay.in/<path>`) while keeping **Cloudflare** as the core DNS, Tunnel, and Zero Trust namespace.
-- **Scope:**
-  - **Phase 1 — Local Router + UI (`router/` & Operations Console):**
-    - Add a dynamic `Host`-header + path routing table in the Reverse Proxy Router (`:8088`) backed by cluster-synced route definitions (works immediately with a one-time `*.akshatsahay.in` + `akshatsahay.in/*` wildcard tunnel rule).
-    - Build a **Domains** UI tab with a route table and 3-step **+ Add Route** modal (Subdomain/Path -> Target App, Tailscale Node:Port, or Redirect -> Public/Protected visibility).
-    - Enforce reserved-route guardrails locking `server.akshatsahay.in`, `api.akshatsahay.in`, `/api/*`, `/share/*`, and `/hardware/*` against accidental overwrite.
-  - **Phase 2 — Optional Cloudflare API Sync (Zero-Dependency Stdlib):**
-    - Support a scoped Cloudflare API token stored strictly in `config/secrets/` (`Zone:DNS:Edit`, `Account:Cloudflare Tunnel:Edit`, optional `Access:Apps:Edit`) using Python `urllib.request`.
-    - Automatically provision/remove explicit Cloudflare DNS CNAMEs (`<tunnel-id>.cfargotunnel.com`), Tunnel ingress rules, and per-subdomain Cloudflare Zero Trust Access policies from the same UI.
-- **Dependencies:** `akshatsahay.in` Cloudflare Tunnel cutover.
-- **Status:** **To Do — Top Upcoming Priority**
+### 1. Remaining Core Hardening (M3A Finish + Verification)
+- **SQLite WAL Storage Migration (ADR-008):** Move core persistent stores (`nodes`, `jobs`, `apps`, `leases`) from atomic JSON files to stdlib `sqlite3` in WAL mode (`PRAGMA journal_mode=WAL;`).
+- **HA Monotonic Clock Consensus:** Switch lease duration and heartbeat timers in `config/ha_manager.py` from `time.time()` to `time.monotonic()` for clock-drift immunity.
+- **Test Suite Hygiene:** Register any missing tests (e.g. `tests/ha/test_cloudflared_token_sync.py`) in `scripts/run_tests.py` and keep the full suite green.
+- **Remaining Live QA:**
+  - Real browser check of the Storage UI at Desktop (`1280×800`) and Mobile (`360×800`) with console error audit (requires Chrome remote debugging enabled).
+  - Controlled fault-injection tests for offline node, full node (`>= 90%`), leader change during upload, and share-link expiry rollover.
+- **Status:** **Planned**
+
+### 2. Milestone M5: Future Hardware Expansion & Edge AI
+- **Raspberry Pi 5 HA Anchor:** Onboard a Raspberry Pi 5 on Ethernet + UPS as the central always-on HA cluster anchor using the Universal Bootstrapper (`bootstrap/`).
+- **Local SLM / Edge AI Inference:** Benchmark lightweight local SLM inference (e.g. `llama.cpp`) on x86_64 (`aki-loq` / Mint) and Raspberry Pi 5 nodes.
+- **Spatial Sensing Hardware (Optional, Currently Archived):** ESP32-S3 Wi-Fi CSI / HLK-LD2450 24 GHz mmWave radar nodes when ready to re-enable the archived 2D Room Map UI.
+- **Status:** **Future Exploration**
 
 ---
 
