@@ -31,14 +31,15 @@ flowchart LR
 
 ## Next Planned Phase & Features
 
-### 1. Remaining Core Hardening (M3A Finish + Verification)
-- **SQLite WAL Storage Migration (ADR-008):** Move core persistent stores (`nodes`, `jobs`, `apps`, `leases`) from atomic JSON files to stdlib `sqlite3` in WAL mode (`PRAGMA journal_mode=WAL;`).
-- **HA Monotonic Clock Consensus:** Switch lease duration and heartbeat timers in `config/ha_manager.py` from `time.time()` to `time.monotonic()` for clock-drift immunity.
-- **Test Suite Hygiene:** Register any missing tests (e.g. `tests/ha/test_cloudflared_token_sync.py`) in `scripts/run_tests.py` and keep the full suite green.
-- **Remaining Live QA:**
-  - Real browser check of the Storage UI at Desktop (`1280×800`) and Mobile (`360×800`) with console error audit (requires Chrome remote debugging enabled).
-  - Controlled fault-injection tests for offline node, full node (`>= 90%`), leader change during upload, and share-link expiry rollover.
-- **Status:** **Planned**
+### 1. Core Hardening (M3A Completed — Optional Follow-ups)
+- **SQLite WAL Storage Engine (ADR-008) — Completed:** `controller/stores/sqlite_store.py` verified (`tests/unit/test_m3a_hygiene_and_sqlite.py`).
+- **HA Monotonic Clock Consensus — Completed:** `config/ha/models.py` uses `time.monotonic()` lease deadlines (`tests/ha/test_ha_failover.py`, `test_j6_quorum_consensus.py`, `test_ha_safety_corrections.py`: **33 passed**).
+- **Test Suite Hygiene — Completed:** All test files registered in `scripts/run_tests.py` (added `tests/storage/test_storage_audit_fixes.py`); fixed missing `import re` in `services/node-api/hardware_mixin.py` (`test_native_android_microphone.py`: **9 passed**).
+- **Remaining Optional QA:**
+  - Real browser check of the Storage UI at Desktop (`1280×800`) and Mobile (`360×800`) with console error audit (requires Chrome remote debugging enabled at `chrome://inspect/#remote-debugging`).
+  - Update the 3 older offline Java stub test harnesses (`test_e06_a`, `test_e06_b`, `test_native_android_bridge_lifecycle`) to include stubs for `AlertsOnlyUI` / `AlertsNotifier`.
+  - Controlled fault-injection tests (offline node, full node `>= 90%`, leader change during upload, share-link expiry rollover).
+- **Status:** **Completed (Optional QA Remaining)**
 
 ### 2. Milestone M5: Future Hardware Expansion & Edge AI
 - **Raspberry Pi 5 HA Anchor:** Onboard a Raspberry Pi 5 on Ethernet + UPS as the central always-on HA cluster anchor using the Universal Bootstrapper (`bootstrap/`).

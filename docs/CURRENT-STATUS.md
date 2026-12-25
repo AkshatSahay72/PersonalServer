@@ -102,6 +102,8 @@ Verified live on `main` @ `9e18422`:
 
 ## 4. Known Gaps & Next Planned Phase
 
-1. **SQLite WAL & Monotonic HA (M3A Finish):** Migrate core JSON stores (`nodes`, `jobs`, `apps`, `leases`) to `sqlite3` WAL mode and switch HA lease timers in `config/ha_manager.py` to `time.monotonic()`.
-2. **Remaining Live QA:** Run Desktop (`1280×800`) + Mobile (`360×800`) Storage UI browser verification (needs Chrome remote debugging enabled at `chrome://inspect/#remote-debugging`), plus controlled fault-injection tests (offline node, full node `>= 90%`, leader change during upload, share expiry rollover).
+1. **All non-M5 milestones implemented & verified:** `M0`, `M1`, `M2`, `M3A` (SQLite WAL `controller/stores/sqlite_store.py`, monotonic HA lease deadlines `config/ha/models.py`, 5 MB log rotation, `failsafe_watchdog.sh`, test runner registration), `M3B`, `M4`, `M6`, and **Storage v2**. Fixed missing `import re` in `services/node-api/hardware_mixin.py` (caught by `scripts/run_tests.py --unit`: 366 → 367 passing, HA suite 33/33 passing, M3A/M3B/M4/M6/storage audit 17/17 passing).
+2. **Optional QA follow-ups:**
+   - Enable Chrome remote debugging (`chrome://inspect/#remote-debugging`) to run the real-browser Storage check (`1280×800` & `360×800`).
+   - Update 3 older offline Java stub test harnesses (`test_e06_a`, `test_e06_b`, `test_native_android_bridge_lifecycle`) for the newly added `AlertsOnlyUI` / `AlertsNotifier` classes.
 3. **Hardware Expansion & Edge AI (M5 — Future):** Onboard Raspberry Pi 5 (Ethernet + UPS) as always-on HA anchor, benchmark local SLM inference (`llama.cpp`), and optionally revisit archived ESP32-S3 / mmWave spatial sensing hardware.

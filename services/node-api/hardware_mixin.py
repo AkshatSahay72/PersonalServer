@@ -6,6 +6,7 @@ for ``NodeAPIHandler``.
 """
 
 import json
+import re
 import socket
 import time
 import urllib.error

@@ -84,6 +84,7 @@ INTEGRATION_TEST_FILES = [
     "tests/storage/test_storage_folder_features.py",
     "tests/storage/test_storage_sharing.py",
     "tests/storage/test_app_storage_and_modals.py",
+    "tests/storage/test_storage_audit_fixes.py",
     # Routing domain
     "tests/routing/test_app_routing.py",
     "tests/routing/test_public_ingress_routing.py",
