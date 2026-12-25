@@ -448,7 +448,7 @@ class StorageMixin:
             used_pct = _parse_storage_used_pct(st)
             if is_loc:
                 try:
-                    u = shutil.disk_usage(str(STORAGE_ROOT if STORAGE_ROOT.exists() else BASE_DIR))
+                    u = shutil.disk_usage(str(app_mod.STORAGE_ROOT if app_mod.STORAGE_ROOT.exists() else app_mod.BASE_DIR))
                     free_bytes = int(u.free)
                     used_pct = (u.used / u.total) * 100.0 if u.total > 0 else 0.0
                 except Exception:
@@ -1797,6 +1797,7 @@ class StorageMixin:
     def handle_storage_post(self, path: str, query: dict) -> bool:
         """Handles POST /storage/* routes including 90 MB chunked uploads."""
         app_mod = self._app()
+        BASE_DIR = app_mod.BASE_DIR
         STORAGE_ROOT = app_mod.STORAGE_ROOT
         MAX_UPLOAD_BYTES = app_mod.MAX_UPLOAD_BYTES
         resolve_target_node_endpoint = app_mod.resolve_target_node_endpoint
