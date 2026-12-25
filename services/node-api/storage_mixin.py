@@ -2964,6 +2964,246 @@ class StorageMixin:
                 self.send_json(500, {"error": f"{'Move' if is_move else 'Copy'} failed: {e}"})
             return True
 
+        # 3c. Storage Subsystem: POST /storage/relocate (verified cross-node move)
+        if path == "/storage/relocate":
+            if not self.check_auth():
+                self.send_json(401, {"error": "Unauthorized"})
+                return True
+
+            body = self.read_json_body() or {}
+            raw_path = str(body.get("path") or "").strip()
+            src_node = str(body.get("source_node") or body.get("from_node") or "").strip()
+            dst_node = str(body.get("target_node") or body.get("to_node") or "").strip()
+            if not raw_path or not src_node or not dst_node:
+                self.send_json(400, {"error": "Missing 'path', 'source_node', or 'target_node'"})
+                return True
+            try:
+                rel_path = sanitize_relative_path(raw_path)
+            except ValueError as e:
+                self.send_json(403, {"error": str(e)})
+                return True
+            reserved_names = {"system", "applications", "artifacts", "images", ".system", ".ps_trash"}
+            if rel_path.split("/", 1)[0].lower() in reserved_names:
+                self.send_json(403, {"error": "Cannot relocate reserved system directory"})
+                return True
+            if src_node == dst_node:
+                self.send_json(400, {"error": "Source and destination node are the same"})
+                return True
+            if dst_node in EXCLUDED_STORAGE_NODES:
+                self.send_json(400, {"error": "Personal phone is excluded from cluster storage."})
+                return True
+
+            eligible = self._get_eligible_storage_candidates()
+            dst_cand = next((c for c in eligible if c["node_id"] == dst_node or c["name"] == dst_node), None)
+            if not dst_cand:
+                self.send_json(400, {"error": f"Destination node '{dst_node}' is offline or does not support storage."})
+                return True
+            if dst_cand["used_pct"] >= 90.0:
+                self.send_json(507, {"error": f"Destination node '{dst_cand['name']}' is >= 90% full."})
+                return True
+            dst_node = dst_cand["node_id"]
+
+            src_is_local, src_ep = self._app().resolve_target_node_endpoint(src_node)
+            if not src_is_local and src_ep in ("INVALID", "OFFLINE", "UNSUPPORTED"):
+                self.send_json(502, {"error": f"Source node '{src_node}' is unreachable."})
+                return True
+            dst_is_local, dst_ep = self._app().resolve_target_node_endpoint(dst_node)
+            if not dst_is_local and dst_ep in ("INVALID", "OFFLINE", "UNSUPPORTED"):
+                self.send_json(502, {"error": f"Destination node '{dst_node}' is unreachable."})
+                return True
+
+            enrollment_token = ""
+            ef = self._app().SECRETS_DIR / "enrollment.token"
+            if ef.exists():
+                try:
+                    enrollment_token = ef.read_text(encoding="utf-8").strip()
+                except Exception:
+                    pass
+            peer_hdrs = {"User-Agent": "PersonalServer-Relocate/1.0"}
+            if enrollment_token:
+                peer_hdrs["Authorization"] = f"Bearer {enrollment_token}"
+
+            # Check destination name clash (never overwrite)
+            dst_exists = False
+            if dst_is_local:
+                try:
+                    dst_exists = resolve_safe_storage_path(rel_path).exists()
+                except Exception:
+                    pass
+            else:
+                parent_rel = rel_path.rsplit("/", 1)[0] if "/" in rel_path else ""
+                item_base = rel_path.rsplit("/", 1)[-1]
+                try:
+                    list_url = f"{dst_ep.rstrip('/')}/storage/list?path={urllib.parse.quote(parent_rel)}"
+                    with urllib.request.urlopen(urllib.request.Request(list_url, headers=peer_hdrs), timeout=8) as resp:
+                        if resp.status == 200:
+                            ldata = json.loads(resp.read().decode("utf-8"))
+                            dst_exists = any(it.get("name") == item_base for it in (ldata.get("items") or []))
+                except urllib.error.HTTPError as he:
+                    if he.code != 404:
+                        self.send_json(502, {"error": f"Failed checking destination node: HTTP {he.code}"})
+                        return True
+            if dst_exists:
+                self.send_json(409, {"error": f"'{rel_path}' already exists on destination node '{dst_cand['name']}'."})
+                return True
+
+            def _list_remote_recursive(base_ep: str, root_rel: str):
+                files_out = []
+                stack = [root_rel]
+                while stack:
+                    cur = stack.pop()
+                    url = f"{base_ep.rstrip('/')}/storage/list?path={urllib.parse.quote(cur)}"
+                    with urllib.request.urlopen(urllib.request.Request(url, headers=peer_hdrs), timeout=10) as resp:
+                        data = json.loads(resp.read().decode("utf-8"))
+                        for it in (data.get("items") or []):
+                            name = it.get("name", "")
+                            if not name:
+                                continue
+                            child = f"{cur}/{name}".strip("/")
+                            if it.get("is_dir"):
+                                stack.append(child)
+                            else:
+                                files_out.append((child, int(it.get("size_bytes") or 0)))
+                return files_out
+
+            # Collect files to transfer from source
+            is_dir = False
+            files_to_move = []
+            try:
+                if src_is_local:
+                    sp = resolve_safe_storage_path(rel_path)
+                    if not sp.exists():
+                        self.send_json(404, {"error": "Source item not found"})
+                        return True
+                    is_dir = sp.is_dir()
+                    if is_dir:
+                        for root, _dirs, fns in os.walk(sp):
+                            for fn in fns:
+                                fp = Path(root) / fn
+                                rp = str(fp.relative_to(STORAGE_ROOT)).replace("\\", "/")
+                                files_to_move.append((rp, int(fp.stat().st_size)))
+                    else:
+                        files_to_move.append((rel_path, int(sp.stat().st_size)))
+                else:
+                    parent_rel = rel_path.rsplit("/", 1)[0] if "/" in rel_path else ""
+                    item_base = rel_path.rsplit("/", 1)[-1]
+                    lurl = f"{src_ep.rstrip('/')}/storage/list?path={urllib.parse.quote(parent_rel)}"
+                    with urllib.request.urlopen(urllib.request.Request(lurl, headers=peer_hdrs), timeout=10) as resp:
+                        pdata = json.loads(resp.read().decode("utf-8"))
+                    match = next((it for it in (pdata.get("items") or []) if it.get("name") == item_base), None)
+                    if not match:
+                        self.send_json(404, {"error": "Source item not found on source node"})
+                        return True
+                    is_dir = bool(match.get("is_dir"))
+                    if is_dir:
+                        files_to_move = _list_remote_recursive(src_ep, rel_path)
+                    else:
+                        files_to_move = [(rel_path, int(match.get("size_bytes") or 0))]
+            except Exception as e:
+                self.send_json(502, {"error": f"Failed reading source node: {e}"})
+                return True
+
+            total_bytes = sum(sz for _p, sz in files_to_move)
+            if dst_cand["free_bytes"] < total_bytes:
+                self.send_json(507, {
+                    "error": f"Destination node '{dst_cand['name']}' lacks free space "
+                             f"(need {_format_storage_bytes_human(total_bytes)}, "
+                             f"available {_format_storage_bytes_human(dst_cand['free_bytes'])})."
+                })
+                return True
+
+            # Transfer and verify every file (empty dir also handled)
+            try:
+                if is_dir and not files_to_move:
+                    if dst_is_local:
+                        resolve_safe_storage_path(rel_path).mkdir(parents=True, exist_ok=True)
+                    else:
+                        parent_rel = rel_path.rsplit("/", 1)[0] if "/" in rel_path else ""
+                        folder_name = rel_path.rsplit("/", 1)[-1]
+                        murl = f"{dst_ep.rstrip('/')}/storage/mkdir?path={urllib.parse.quote(parent_rel)}"
+                        mreq = urllib.request.Request(
+                            murl,
+                            data=json.dumps({"name": folder_name, "parents": True}).encode("utf-8"),
+                            headers={**peer_hdrs, "Content-Type": "application/json"},
+                            method="POST",
+                        )
+                        with urllib.request.urlopen(mreq, timeout=15) as mresp:
+                            if mresp.status not in (200, 201):
+                                raise RuntimeError(f"Failed creating folder on destination: HTTP {mresp.status}")
+
+                for fp_rel, expected_size in files_to_move:
+                    # 1. Read bytes from source
+                    if src_is_local:
+                        content = resolve_safe_storage_path(fp_rel).read_bytes()
+                    else:
+                        durl = f"{src_ep.rstrip('/')}/storage/download?path={urllib.parse.quote(fp_rel)}"
+                        with urllib.request.urlopen(urllib.request.Request(durl, headers=peer_hdrs), timeout=120) as dresp:
+                            content = dresp.read()
+                    if len(content) != expected_size and expected_size > 0:
+                        raise RuntimeError(f"Read size mismatch for {fp_rel}")
+
+                    # 2. Write bytes to destination
+                    if dst_is_local:
+                        dest_fp = resolve_safe_storage_path(fp_rel)
+                        dest_fp.parent.mkdir(parents=True, exist_ok=True)
+                        dest_fp.write_bytes(content)
+                        if not dest_fp.exists() or dest_fp.stat().st_size != len(content):
+                            raise RuntimeError(f"Verify failed on destination for {fp_rel}")
+                    else:
+                        parent_rel = fp_rel.rsplit("/", 1)[0] if "/" in fp_rel else ""
+                        fname = fp_rel.rsplit("/", 1)[-1]
+                        boundary = "----PSRelocateBoundary"
+                        mp = (
+                            f"--{boundary}\r\n"
+                            f'Content-Disposition: form-data; name="file"; filename="{fname}"\r\n'
+                            f"Content-Type: application/octet-stream\r\n\r\n"
+                        ).encode("utf-8") + content + f"\r\n--{boundary}--\r\n".encode("utf-8")
+                        q = urllib.parse.urlencode({"path": parent_rel, "relative_path": fname, "conflict": "fail"})
+                        uurl = f"{dst_ep.rstrip('/')}/storage/upload?{q}"
+                        ureq = urllib.request.Request(
+                            uurl,
+                            data=mp,
+                            headers={**peer_hdrs, "Content-Type": f"multipart/form-data; boundary={boundary}"},
+                            method="POST",
+                        )
+                        with urllib.request.urlopen(ureq, timeout=120) as uresp:
+                            if uresp.status != 200:
+                                raise RuntimeError(f"Upload failed on destination for {fp_rel}: HTTP {uresp.status}")
+                        # Verify on remote destination
+                        lurl = f"{dst_ep.rstrip('/')}/storage/list?path={urllib.parse.quote(parent_rel)}"
+                        with urllib.request.urlopen(urllib.request.Request(lurl, headers=peer_hdrs), timeout=10) as lresp:
+                            ldata = json.loads(lresp.read().decode("utf-8"))
+                        hit = next((it for it in (ldata.get("items") or []) if it.get("name") == fname), None)
+                        if not hit or int(hit.get("size_bytes") or 0) != len(content):
+                            raise RuntimeError(f"Remote size verification failed for {fp_rel}")
+
+                # 3. Only after ALL files verified on destination, remove source permanently
+                if src_is_local:
+                    sp = resolve_safe_storage_path(rel_path)
+                    if sp.is_dir():
+                        shutil.rmtree(sp)
+                    else:
+                        sp.unlink()
+                else:
+                    del_url = f"{src_ep.rstrip('/')}/storage?path={urllib.parse.quote(rel_path)}&permanent=true"
+                    del_req = urllib.request.Request(del_url, headers=peer_hdrs, method="DELETE")
+                    with urllib.request.urlopen(del_req, timeout=30) as del_resp:
+                        if del_resp.status != 200:
+                            raise RuntimeError(f"Source cleanup returned HTTP {del_resp.status}")
+
+                self.send_json(200, {
+                    "status": "relocated",
+                    "path": rel_path,
+                    "from_node": src_node,
+                    "to_node": dst_node,
+                    "to_node_name": dst_cand["name"],
+                    "files_moved": len(files_to_move),
+                    "bytes_moved": total_bytes,
+                })
+            except Exception as e:
+                self.send_json(500, {"error": f"Relocation aborted (source preserved): {e}"})
+            return True
+
         # 4. Proxy Job Submission and Node Lifecycle to Controller: POST /api/* or POST /nodes/*
         return False
 

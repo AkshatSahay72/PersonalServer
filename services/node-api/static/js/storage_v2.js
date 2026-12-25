@@ -736,6 +736,25 @@
       const repQuery = cleanNode
         ? `/storage/replicas?path=${encodeURIComponent(itemRelPath)}&node=${encodeURIComponent(cleanNode)}`
         : `/storage/replicas?path=${encodeURIComponent(itemRelPath)}`;
+      const targetOptions = (cachedStorageNodes || [])
+        .filter(n => {
+          const nid = n.node_id || n.name;
+          return nid !== cleanNode && n.name !== cleanNode
+            && nid !== "server-v2334-a531"
+            && (n.status || "").toUpperCase() === "ONLINE"
+            && n.storage_supported !== false;
+        })
+        .map(n => {
+          const nid = n.node_id || n.name;
+          const free = n.storage?.available ? ` (${esc(n.storage.available)} free)` : "";
+          return `<option value="${esc(nid)}">${esc(n.name || nid)}${free}</option>`;
+        }).join("");
+      const moveNodeHtml = targetOptions
+        ? `<span style="display:inline-flex; gap:6px; align-items:center; flex-wrap:wrap; margin-left:4px;">
+             <select id="props-relocate-node-select" class="form-input form-input-sm mono" style="width:auto; min-width:140px; padding:2px 6px;">${targetOptions}</select>
+             <button type="button" class="btn btn-sm" id="props-relocate-btn" onclick="relocateItemToNode('${esc(itemRelPath)}', '${esc(cleanNode)}', ${!!isDir})">Move to Node</button>
+           </span>`
+        : "";
       apiFetch(repQuery).then(res => {
         const holders = (res.holders || []).map(h => `${h.name || h.node_id}${h.replicated ? " (replica)" : ""}`).join(", ") || "Unavailable";
         const repOn = !!res.replicated;
@@ -745,13 +764,45 @@
             <span>${esc(holders)}</span>
             <button type="button" class="btn btn-sm" onclick="togglePinItem('${esc(itemRelPath)}', ${!!isDir}, ${isPinned})">${isPinned ? "★ Unpin" : "☆ Pin"}</button>
             ${isDir ? `<button type="button" class="btn btn-sm ${repOn ? "btn-primary" : ""}" onclick="toggleFolderReplication('${esc(itemRelPath)}', ${!repOn}, '${esc(cleanNode)}')">${repOn ? "2-Copy: ON" : "Keep 2 Copies"}</button>` : ""}
+            ${moveNodeHtml}
           </span>
         `;
       }).catch(() => {
-        wrap.innerHTML = `<span class="detail-label">Quick Access</span><span class="detail-value"><button type="button" class="btn btn-sm" onclick="togglePinItem('${esc(itemRelPath)}', ${!!isDir}, ${isPinned})">${isPinned ? "★ Unpin" : "☆ Pin"}</button></span>`;
+        wrap.innerHTML = `<span class="detail-label">Quick Access</span><span class="detail-value"><button type="button" class="btn btn-sm" onclick="togglePinItem('${esc(itemRelPath)}', ${!!isDir}, ${isPinned})">${isPinned ? "★ Unpin" : "☆ Pin"}</button>${moveNodeHtml}</span>`;
       });
     };
   }
+
+  window.relocateItemToNode = async function (relPath, sourceNode, isDir) {
+    const sel = document.getElementById("props-relocate-node-select");
+    const btn = document.getElementById("props-relocate-btn");
+    const targetNode = sel?.value || "";
+    if (!targetNode) return;
+    const dstObj = (cachedStorageNodes || []).find(n => (n.node_id || n.name) === targetNode);
+    const dstLabel = dstObj ? (dstObj.name || targetNode) : targetNode;
+    const confirmed = await showCustomConfirm({
+      title: `Move ${isDir ? "Folder" : "File"} to Another Node`,
+      message: `Move "${relPath}" to ${dstLabel}?\n\nAll files are verified on ${dstLabel} before removing the original copy.`,
+      confirmText: "Move",
+      isDanger: false
+    });
+    if (!confirmed) return;
+    if (btn) { btn.disabled = true; btn.textContent = "Moving..."; }
+    try {
+      const res = await apiFetch("/storage/relocate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path: relPath, source_node: sourceNode, target_node: targetNode })
+      });
+      await loadStorage(currentPath, null, false);
+      if (typeof window.viewStorageProperties === "function") {
+        window.viewStorageProperties(relPath, isDir, res.to_node || targetNode);
+      }
+    } catch (err) {
+      showCustomAlert({ title: "Move to Node Failed", message: err.message, isError: true });
+      if (btn) { btn.disabled = false; btn.textContent = "Move to Node"; }
+    }
+  };
 
   window.toggleFolderReplication = async function (relPath, enabled, nodeOverride = "") {
     try {
