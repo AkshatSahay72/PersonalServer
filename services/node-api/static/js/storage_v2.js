@@ -736,6 +736,8 @@
       const repQuery = cleanNode
         ? `/storage/replicas?path=${encodeURIComponent(itemRelPath)}&node=${encodeURIComponent(cleanNode)}`
         : `/storage/replicas?path=${encodeURIComponent(itemRelPath)}`;
+      const moveRowId = "storage-props-relocate-row";
+      document.getElementById(moveRowId)?.remove();
       const targetOptions = (cachedStorageNodes || [])
         .filter(n => {
           const nid = n.node_id || n.name;
@@ -749,12 +751,19 @@
           const free = n.storage?.available ? ` (${esc(n.storage.available)} free)` : "";
           return `<option value="${esc(nid)}">${esc(n.name || nid)}${free}</option>`;
         }).join("");
-      const moveNodeHtml = targetOptions
-        ? `<span style="display:inline-flex; gap:6px; align-items:center; flex-wrap:wrap; margin-left:4px;">
-             <select id="props-relocate-node-select" class="form-input form-input-sm mono" style="width:auto; min-width:140px; padding:2px 6px;">${targetOptions}</select>
-             <button type="button" class="btn btn-sm" id="props-relocate-btn" onclick="relocateItemToNode('${esc(itemRelPath)}', '${esc(cleanNode)}', ${!!isDir})">Move to Node</button>
+      const moveRow = document.createElement("div");
+      moveRow.id = moveRowId;
+      moveRow.className = "detail-item";
+      moveRow.style.gridColumn = "1 / -1";
+      moveRow.innerHTML = targetOptions
+        ? `<span class="detail-label">Change Node</span>
+           <span class="detail-value mono" style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+             <select id="props-relocate-node-select" class="form-input form-input-sm mono" style="width:auto; min-width:170px; padding:3px 8px;">${targetOptions}</select>
+             <button type="button" class="btn btn-sm btn-primary" id="props-relocate-btn" onclick="relocateItemToNode('${esc(itemRelPath)}', '${esc(cleanNode)}', ${!!isDir})">Move to Node</button>
            </span>`
-        : "";
+        : `<span class="detail-label">Change Node</span><span class="detail-value mono cell-muted">No other online storage node available</span>`;
+      grid.appendChild(moveRow);
+
       apiFetch(repQuery).then(res => {
         const holders = (res.holders || []).map(h => `${h.name || h.node_id}${h.replicated ? " (replica)" : ""}`).join(", ") || "Unavailable";
         const repOn = !!res.replicated;
@@ -764,11 +773,10 @@
             <span>${esc(holders)}</span>
             <button type="button" class="btn btn-sm" onclick="togglePinItem('${esc(itemRelPath)}', ${!!isDir}, ${isPinned})">${isPinned ? "★ Unpin" : "☆ Pin"}</button>
             ${isDir ? `<button type="button" class="btn btn-sm ${repOn ? "btn-primary" : ""}" onclick="toggleFolderReplication('${esc(itemRelPath)}', ${!repOn}, '${esc(cleanNode)}')">${repOn ? "2-Copy: ON" : "Keep 2 Copies"}</button>` : ""}
-            ${moveNodeHtml}
           </span>
         `;
       }).catch(() => {
-        wrap.innerHTML = `<span class="detail-label">Quick Access</span><span class="detail-value"><button type="button" class="btn btn-sm" onclick="togglePinItem('${esc(itemRelPath)}', ${!!isDir}, ${isPinned})">${isPinned ? "★ Unpin" : "☆ Pin"}</button>${moveNodeHtml}</span>`;
+        wrap.innerHTML = `<span class="detail-label">Quick Access</span><span class="detail-value"><button type="button" class="btn btn-sm" onclick="togglePinItem('${esc(itemRelPath)}', ${!!isDir}, ${isPinned})">${isPinned ? "★ Unpin" : "☆ Pin"}</button></span>`;
       });
     };
   }
