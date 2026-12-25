@@ -178,10 +178,24 @@ class LiveCallProvider:
         except Exception:
             pass
 
-        # Try to wake up BridgeActivity via Android 'am' command if on Android
+        # Try to wake up BridgeService directly, falling back to BridgeActivity if needed
         try:
             import subprocess
             am_bin = find_termux_tool("am") or "am"
+            subprocess.run(
+                [am_bin, "start-foreground-service", "-a", "com.personalserver.bridge.ACTION_START",
+                 "-n", "com.personalserver.bridge/.BridgeService"],
+                capture_output=True,
+                timeout=4
+            )
+            for _ in range(8):
+                time.sleep(0.25)
+                try:
+                    with socket.create_connection((self.bridge_host, self.bridge_port), timeout=0.2):
+                        logger.info("Successfully woke Native BridgeService on %s:%s", self.bridge_host, self.bridge_port)
+                        return
+                except Exception:
+                    pass
             subprocess.run(
                 [am_bin, "start", "-n", "com.personalserver.bridge/.BridgeActivity"],
                 capture_output=True,
@@ -199,7 +213,7 @@ class LiveCallProvider:
             logger.debug("Failed waking native bridge: %s", e)
 
     def _call_native_bridge(self, operation: str, parameters: Optional[Dict[str, Any]] = None) -> Tuple[bool, Dict[str, Any]]:
-        """Sends a JSON control request to LocalBridgeServer on 127.0.0.1:8765."""
+        """Sends a JSON control request to LocalBridgeServer on 127.0.0.1:8765 with 1 retry on transient IPC error."""
         self._ensure_bridge_awake()
         req = {
             "version": 1,
@@ -211,25 +225,35 @@ class LiveCallProvider:
             "parameters": parameters or {},
             "data": parameters or {}
         }
-        try:
-            with socket.create_connection((self.bridge_host, self.bridge_port), timeout=6.0) as s:
-                s.settimeout(6.0)
-                payload = (json.dumps(req) + "\n").encode("utf-8")
-                s.sendall(payload)
-                buf = b""
-                while True:
-                    chunk = s.recv(4096)
-                    if not chunk:
-                        break
-                    buf += chunk
-                    if b"\n" in buf:
-                        break
-                if not buf:
-                    return False, {"error": "Empty response from Native Bridge"}
-                res = json.loads(buf.decode("utf-8").strip())
-                return bool(res.get("success", False)), res.get("data", res)
-        except Exception as e:
-            return False, {"error": f"Native bridge IPC error: {e}"}
+        payload = (json.dumps(req) + "\n").encode("utf-8")
+        last_err = None
+        for attempt in range(2):
+            try:
+                with socket.create_connection((self.bridge_host, self.bridge_port), timeout=10.0) as s:
+                    s.settimeout(10.0)
+                    s.sendall(payload)
+                    buf = b""
+                    while True:
+                        chunk = s.recv(4096)
+                        if not chunk:
+                            break
+                        buf += chunk
+                        if b"\n" in buf:
+                            break
+                    if not buf:
+                        return False, {"error": "Empty response from Native Bridge"}
+                    res = json.loads(buf.decode("utf-8").strip())
+                    return bool(res.get("success", False)), res.get("data", res)
+            except (TimeoutError, socket.timeout, ConnectionResetError, BrokenPipeError, ConnectionRefusedError) as e:
+                last_err = e
+                if attempt == 0:
+                    time.sleep(0.15)
+                    if isinstance(e, ConnectionRefusedError):
+                        self._ensure_bridge_awake()
+                    continue
+            except Exception as e:
+                return False, {"error": f"Native bridge IPC error: {e}"}
+        return False, {"error": f"Native bridge IPC error: {last_err}"}
 
     def start_session(
         self,
