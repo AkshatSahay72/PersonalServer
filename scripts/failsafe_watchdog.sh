@@ -184,7 +184,15 @@ fi
 
 # 3. Dependency: Docker daemon (Linux non-Termux)
 if [ "$IS_TERMUX" = false ] && command -v docker >/dev/null 2>&1; then
-    if ! docker info >/dev/null 2>&1; then
+    DOCKER_OK=false
+    if docker info >/dev/null 2>&1; then
+        DOCKER_OK=true
+    elif command -v sg >/dev/null 2>&1 && sg docker -c "docker info" >/dev/null 2>&1; then
+        DOCKER_OK=true
+    elif [ -S /var/run/docker.sock ] && command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet docker; then
+        DOCKER_OK=true
+    fi
+    if [ "$DOCKER_OK" = false ]; then
         log_msg "WARN: Docker daemon not reachable"
         record_repair "docker" "check" "down" "docker info failed"
     else
