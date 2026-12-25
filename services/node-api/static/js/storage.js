@@ -352,6 +352,8 @@ function renderStorageTable() {
             ${!isItemNodeOffline && !isDir ? `<a href="${downloadUrl}" class="btn btn-sm storage-btn-download" download title="Download file" onclick="event.stopPropagation()">Download</a>` : ''}
             ${!isItemNodeOffline && isDir ? `<button class="btn btn-sm storage-btn-zip" onclick="downloadFolderZip(event, decodeURIComponent('${safeJsPath}'), decodeURIComponent('${safeJsNode}'), decodeURIComponent('${safeJsName}'))" title="Download folder as ZIP">ZIP</button>` : ''}
             ${!isItemNodeOffline ? `<button class="btn btn-sm storage-btn-share" data-action="share" data-is-dir="${isDir}" data-path="${encodeURIComponent(itemRelPath)}" onclick="event.stopPropagation(); openShareModal(decodeURIComponent('${safeJsPath}'), ${isDir}, decodeURIComponent('${safeJsNode}'))" title="${isDir ? 'Share folder' : 'Share link'}">Share</button>` : ''}
+            ${!isItemNodeOffline ? `<button class="btn btn-sm" onclick="event.stopPropagation(); moveItem(decodeURIComponent('${safeJsPath}'), ${isDir}, decodeURIComponent('${safeJsNode}'))" title="Move">Move</button>` : ''}
+            ${!isItemNodeOffline ? `<button class="btn btn-sm" onclick="event.stopPropagation(); copyItem(decodeURIComponent('${safeJsPath}'), ${isDir}, decodeURIComponent('${safeJsNode}'))" title="Copy">Copy</button>` : ''}
             ${!isItemNodeOffline ? `<button class="btn btn-sm" onclick="event.stopPropagation(); renameItem(decodeURIComponent('${safeJsPath}'), decodeURIComponent('${safeJsNode}'))" title="Rename">Rename</button>` : ''}
             ${!isItemNodeOffline ? `<button class="btn btn-sm btn-danger" onclick="event.stopPropagation(); deleteItem(decodeURIComponent('${safeJsPath}'), ${isDir}, decodeURIComponent('${safeJsNode}'))" title="Delete">Delete</button>` : ''}
             <button class="btn btn-sm" onclick="event.stopPropagation(); viewStorageProperties(decodeURIComponent('${safeJsPath}'), ${isDir}, decodeURIComponent('${safeJsNode}'))" title="Item Properties">Props</button>
@@ -833,6 +835,62 @@ async function handleCreateFolder() {
     showCustomAlert({ title: "Folder Creation Failed", message: err.message, isError: true });
   }
 }
+
+// Move item to another folder (never overwrites on name clash)
+window.moveItem = async function (itemRelPath, isDir, nodeOverride = "") {
+  const dest = await showCustomPrompt({
+    title: `Move ${isDir ? 'Folder' : 'File'}`,
+    label: "Destination folder (relative path, e.g. Docs/Archive)",
+    initialValue: currentPath || "",
+    confirmText: "Move",
+    validate: (val) => {
+      if (val && val.includes("..")) return "Invalid path.";
+      return "";
+    }
+  });
+  if (dest === null) return;
+  const targetNode = nodeOverride || selectedStorageNode || "";
+  const url = targetNode ? `/storage/move?node=${encodeURIComponent(targetNode)}` : `/storage/move`;
+  const cleanDest = dest.trim().replace(/^\/+|\/+$/g, "");
+  try {
+    await apiFetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path: itemRelPath, dest: cleanDest ? `${cleanDest}/` : "", node: targetNode })
+    });
+    loadStorage(currentPath, selectedStorageNode, false);
+  } catch (err) {
+    showCustomAlert({ title: "Move Failed", message: err.message, isError: true });
+  }
+};
+
+// Copy item to another folder (never overwrites on name clash)
+window.copyItem = async function (itemRelPath, isDir, nodeOverride = "") {
+  const dest = await showCustomPrompt({
+    title: `Copy ${isDir ? 'Folder' : 'File'}`,
+    label: "Destination folder (relative path, e.g. Docs/Backup)",
+    initialValue: currentPath || "",
+    confirmText: "Copy",
+    validate: (val) => {
+      if (val && val.includes("..")) return "Invalid path.";
+      return "";
+    }
+  });
+  if (dest === null) return;
+  const targetNode = nodeOverride || selectedStorageNode || "";
+  const url = targetNode ? `/storage/copy?node=${encodeURIComponent(targetNode)}` : `/storage/copy`;
+  const cleanDest = dest.trim().replace(/^\/+|\/+$/g, "");
+  try {
+    await apiFetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path: itemRelPath, dest: cleanDest ? `${cleanDest}/` : "", node: targetNode })
+    });
+    loadStorage(currentPath, selectedStorageNode, false);
+  } catch (err) {
+    showCustomAlert({ title: "Copy Failed", message: err.message, isError: true });
+  }
+};
 
 // Rename item (using custom modal)
 window.renameItem = async function (itemRelPath, nodeOverride = "") {

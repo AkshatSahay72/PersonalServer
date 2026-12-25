@@ -2821,6 +2821,130 @@ class StorageMixin:
                 self.send_json(500, {"error": f"Rename failed: {e}"})
             return True
 
+        # 3b. Storage Subsystem: POST /storage/copy and POST /storage/move
+        if path in ("/storage/copy", "/storage/move"):
+            is_move = (path == "/storage/move")
+            if not self.check_auth():
+                self.send_json(401, {"error": "Unauthorized"})
+                return True
+
+            body = self.read_json_body()
+            if not body or not body.get("path"):
+                self.send_json(400, {"error": "Missing 'path' field"})
+                return True
+
+            item_path = str(body.get("path", "")).strip()
+            raw_dest = str(body.get("dest", body.get("dest_dir", ""))).strip()
+            try:
+                clean_src = sanitize_relative_path(item_path)
+                if raw_dest.strip("/"):
+                    clean_dest = sanitize_relative_path(raw_dest)
+                else:
+                    clean_dest = ""
+            except ValueError as e:
+                self.send_json(403, {"error": str(e)})
+                return True
+
+            target_node = query.get("node", [""])[0] or body.get("node", "")
+            if target_node in EXCLUDED_STORAGE_NODES:
+                self.send_json(400, {"error": "Personal phone is excluded from cluster storage."})
+                return True
+            is_local, remote_endpoint = self._app().resolve_target_node_endpoint(target_node)
+            if self.handle_remote_node_status(remote_endpoint, target_node):
+                return True
+            if not is_local and remote_endpoint:
+                body_bytes = json.dumps(body).encode("utf-8")
+                self.proxy_to_remote_storage(remote_endpoint, "POST", path, query, body_bytes)
+                return True
+
+            try:
+                src_item = resolve_safe_storage_path(clean_src)
+            except ValueError as e:
+                self.send_json(403, {"error": str(e)})
+                return True
+
+            if not src_item.exists():
+                self.send_json(404, {"error": "Source file or directory does not exist"})
+                return True
+            if src_item == STORAGE_ROOT:
+                self.send_json(403, {"error": "Cannot move or copy storage root"})
+                return True
+            reserved_names = {"system", "applications", "artifacts", "images", ".system", ".ps_trash"}
+            if src_item.parent.resolve() == STORAGE_ROOT and src_item.name.lower() in reserved_names:
+                self.send_json(403, {"error": "Cannot move or copy reserved system directory"})
+                return True
+
+            dest_as_folder = (raw_dest == "" or raw_dest.endswith("/") or raw_dest.endswith("\\"))
+            if not clean_dest:
+                dest_item = STORAGE_ROOT / src_item.name
+            else:
+                try:
+                    candidate = resolve_safe_storage_path(clean_dest)
+                except ValueError as e:
+                    self.send_json(403, {"error": str(e)})
+                    return True
+                if dest_as_folder or (candidate.exists() and candidate.is_dir()):
+                    dest_item = candidate / src_item.name
+                else:
+                    dest_item = candidate
+
+            try:
+                dest_rel = str(dest_item.relative_to(STORAGE_ROOT)).replace("\\", "/")
+                resolve_safe_storage_path(dest_rel)
+            except ValueError as e:
+                self.send_json(403, {"error": str(e)})
+                return True
+
+            if dest_item.resolve() == src_item.resolve():
+                self.send_json(409, {"error": "Destination already exists (same as source)"})
+                return True
+            if src_item.is_dir() and src_item.resolve() in dest_item.resolve().parents:
+                self.send_json(400, {"error": "Cannot copy or move a folder into itself"})
+                return True
+            # Never overwrite on a name clash
+            if dest_item.exists():
+                self.send_json(409, {"error": f"Destination already exists: {dest_rel}"})
+                return True
+
+            try:
+                dest_item.parent.mkdir(parents=True, exist_ok=True)
+                if src_item.is_dir():
+                    shutil.copytree(src_item, dest_item)
+                    # Verify every file copied with matching size before removing source
+                    for root, _dirs, files in os.walk(src_item):
+                        rel_root = Path(root).relative_to(src_item)
+                        for fn in files:
+                            sf = Path(root) / fn
+                            df = dest_item / rel_root / fn
+                            if not df.exists() or df.stat().st_size != sf.stat().st_size:
+                                raise RuntimeError(f"Destination verification failed for {rel_root / fn}")
+                    if is_move:
+                        shutil.rmtree(src_item)
+                else:
+                    shutil.copy2(src_item, dest_item)
+                    if not dest_item.exists() or dest_item.stat().st_size != src_item.stat().st_size:
+                        raise RuntimeError("Destination verification failed (size mismatch)")
+                    if is_move:
+                        src_item.unlink()
+
+                self.send_json(200, {
+                    "status": "moved" if is_move else "copied",
+                    "from": str(src_item.relative_to(STORAGE_ROOT)).replace("\\", "/"),
+                    "to": dest_rel,
+                })
+            except Exception as e:
+                # If verification failed, clean up partial destination only; never touch source.
+                try:
+                    if dest_item.exists() and not src_item.resolve() == dest_item.resolve():
+                        if dest_item.is_dir():
+                            shutil.rmtree(dest_item, ignore_errors=True)
+                        else:
+                            dest_item.unlink(missing_ok=True)
+                except Exception:
+                    pass
+                self.send_json(500, {"error": f"{'Move' if is_move else 'Copy'} failed: {e}"})
+            return True
+
         # 4. Proxy Job Submission and Node Lifecycle to Controller: POST /api/* or POST /nodes/*
         return False
 
@@ -2975,7 +3099,7 @@ class StorageMixin:
                 self.send_json(401, {"error": "Unauthorized: Owner authentication required"})
                 return True
             subpath = path[4:] if path.startswith("/api/") else path
-            self.proxy_to_controller("DELETE", subpath, parsed.query)
+            self.proxy_to_controller("DELETE", subpath, urllib.parse.urlparse(self.path).query)
             return True
 
         # Fall through to PersonalServer Application Router

@@ -49,6 +49,16 @@ def test_excluded_personal_phone_in_storage_mixin():
 
 def test_storage_ui_simplified_and_actions_restored():
     html = INDEX_HTML.read_text(encoding="utf-8")
+    js = STORAGE_JS.read_text(encoding="utf-8")
     assert 'id="storage-node-select"' not in html
     assert 'id="explorer-node-list"' not in html
-    assert "isClusterMode" in STORAGE_JS.read_text(encoding="utf-8")
+    assert "isClusterMode" in js
+    assert "window.moveItem" in js
+    assert "window.copyItem" in js
+
+
+def test_storage_mixin_has_move_copy_and_no_undefined_parsed():
+    src = STORAGE_MIXIN.read_text(encoding="utf-8")
+    assert '"/storage/copy"' in src and '"/storage/move"' in src
+    assert "parsed.query" not in src
+
