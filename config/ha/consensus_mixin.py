@@ -6,6 +6,7 @@ quorum evaluation, sole-survivor promotion, and split-brain step-down.
 """
 
 import json
+import secrets
 import time
 import urllib.request
 from pathlib import Path
