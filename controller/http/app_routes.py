@@ -458,6 +458,20 @@ def handle_app_post(handler: Any, path: str, body: Optional[Dict[str, Any]], tok
             handler.send_json(401, {"error": "Invalid GitHub webhook signature (X-Hub-Signature-256)."})
             return True
 
+        # Only deploy after a successful image build when receiving workflow_run events
+        if gh_event == "workflow_run":
+            wr = body.get("workflow_run") if isinstance(body.get("workflow_run"), dict) else {}
+            wr_action = str(body.get("action") or "").lower()
+            wr_conclusion = str(wr.get("conclusion") or "").lower()
+            if wr_action != "completed" or wr_conclusion != "success":
+                handler.send_json(200, {
+                    "status": "ignored",
+                    "app_id": app_id,
+                    "reason": f"workflow_run {wr_action or 'unknown'}/{wr_conclusion or 'pending'} did not succeed."
+                })
+                return True
+            pushed_branch = str(wr.get("head_branch") or pushed_branch).strip()
+
         # Validate configured branch
         cand_source = target_app.get("source") or {}
         expected_branch = wh_cfg.get("branch") or cand_source.get("branch", "main")
@@ -469,8 +483,13 @@ def handle_app_post(handler: Any, path: str, body: Optional[Dict[str, Any]], tok
             })
             return True
 
-        commit_sha = body.get("after") or body.get("head_commit", {}).get("id") or "latest"
-        commit_ts = body.get("head_commit", {}).get("timestamp")
+        if gh_event == "workflow_run":
+            wr = body.get("workflow_run") if isinstance(body.get("workflow_run"), dict) else {}
+            commit_sha = wr.get("head_sha") or "latest"
+            commit_ts = wr.get("updated_at")
+        else:
+            commit_sha = body.get("after") or body.get("head_commit", {}).get("id") or "latest"
+            commit_ts = body.get("head_commit", {}).get("timestamp")
 
         # Stale commit overwrite protection
         is_stale, stale_reason = WebhookManager.check_is_stale_commit(target_app, commit_sha, commit_ts)

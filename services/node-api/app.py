@@ -1113,6 +1113,14 @@ document.getElementById('cmd-box').textContent = code
         path = parsed.path
         query = urllib.parse.parse_qs(parsed.query)
 
+        # ONLY POST /api/apps/github/webhook bypasses Cloudflare Access JWT;
+        # authentication is strictly enforced via X-Hub-Signature-256 HMAC on the controller.
+        if path == "/api/apps/github/webhook":
+            content_len = int(self.headers.get("Content-Length", 0))
+            body_bytes = self.rfile.read(content_len) if content_len > 0 else b""
+            self.proxy_to_controller("POST", "/apps/github/webhook", parsed.query, body_bytes=body_bytes)
+            return
+
         # 0a. Node Hardware Capabilities: POST /hardware or /api/hardware
         if self.handle_hardware_post(path, query):
             return
