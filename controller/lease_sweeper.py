@@ -477,18 +477,95 @@ def reconcile_startup_recovery(
     return summary
 
 
+def run_app_reconciler_tick(
+    reconciler: Any,
+    paths: Optional[Any] = None,
+    mode: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Leader-only app reconciliation tick. Supports 'report' (default), 'enforce', or 'off'."""
+    import os
+    from controller.reconciler import normalize_app_state
+    from controller.stores import load_apps_db
+
+    eff_mode = (mode or os.environ.get("PERSONALSERVER_RECONCILER_MODE", "report")).strip().lower()
+    if eff_mode == "off":
+        return {"mode": "off", "checked": 0, "actions": []}
+
+    apps_db = load_apps_db(paths=paths)
+    apps_map = (apps_db.get("apps") or {}) if isinstance(apps_db, dict) else {}
+    actions = []
+    for app_id, app in apps_map.items():
+        if not isinstance(app, dict):
+            continue
+        if str(app.get("status") or "").upper() == "DELETED":
+            continue
+        app_with_id = dict(app)
+        app_with_id.setdefault("app_id", app_id)
+        should_act, reason = reconciler.needs_reconcile(app_with_id)
+        norm = normalize_app_state(app_with_id)
+        if not should_act:
+            continue
+        entry = {
+            "app_id": app_id,
+            "name": app.get("name") or app_id,
+            "reason": reason,
+            "desired": norm["desired"]["status"],
+            "actual": norm["actual"]["display_status"],
+            "mode": eff_mode,
+        }
+        if eff_mode == "report":
+            controller_logger.info(
+                "reconciler.report",
+                f"[RECONCILER-REPORT] App {entry['name']} ({app_id}) drift={reason} "
+                f"(desired={entry['desired']}, actual={entry['actual']})",
+                **entry,
+            )
+            entry["enforced"] = False
+        else:
+            controller_logger.info(
+                "reconciler.enforce",
+                f"[RECONCILER-ENFORCE] App {entry['name']} ({app_id}) drift={reason} — triggering recovery",
+                **entry,
+            )
+            reconciler.record_attempt(app_id, success=False)
+            entry["enforced"] = True
+            try:
+                from controller.deployment_manager import DeploymentManager
+                ok, err = DeploymentManager.acquire_deployment_lock(app_id, f"reconcile-{int(time.time())}", paths=paths)
+                if ok:
+                    try:
+                        DeploymentManager.reconcile_in_flight_deployments(paths=paths)
+                        reconciler.record_attempt(app_id, success=True)
+                    finally:
+                        DeploymentManager.release_deployment_lock(app_id, f"reconcile-{int(time.time())}", paths=paths)
+                else:
+                    entry["skipped_reason"] = err
+            except Exception as rec_err:
+                entry["error"] = str(rec_err)
+        actions.append(entry)
+    return {"mode": eff_mode, "checked": len(apps_map), "actions": actions}
+
+
 def start_background_lease_sweeper(timeout_seconds: int = DEFAULT_HEARTBEAT_TIMEOUT, paths: Optional[Any] = None) -> threading.Thread:
-    """Starts a daemon thread to periodically sweep expired leases every 3 seconds."""
+    """Starts a daemon thread to periodically sweep expired leases every 3s and reconcile apps every 30s."""
+    from controller.reconciler import AppReconciler
+    reconciler = AppReconciler()
+
     def _sweeper():
+        last_reconcile = 0.0
         while True:
             try:
                 time.sleep(3)
                 mgr = get_ha_manager(paths=paths)
                 if mgr and (not mgr.is_leader or not mgr.current_lease.is_valid()):
-                    continue  # Standby and fenced controllers do not sweep or reschedule leases
+                    continue  # Standby and fenced controllers do not sweep or reconcile
                 jobs_db = load_jobs_db(paths=paths)
                 nodes_db = load_nodes_db(paths=paths)
                 sweep_expired_leases(jobs_db, nodes_db, timeout_seconds, paths=paths)
+                now_mono = time.monotonic()
+                if (now_mono - last_reconcile) >= 30.0:
+                    last_reconcile = now_mono
+                    run_app_reconciler_tick(reconciler, paths=paths)
             except Exception as e:
                 print(f"[SWEEPER-ERR] {e}", file=sys.stderr)
 
@@ -501,5 +578,6 @@ __all__ = [
     "DEFAULT_HEARTBEAT_TIMEOUT",
     "sweep_expired_leases",
     "reconcile_startup_recovery",
+    "run_app_reconciler_tick",
     "start_background_lease_sweeper",
 ]

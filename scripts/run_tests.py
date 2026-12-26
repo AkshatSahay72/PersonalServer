@@ -122,6 +122,7 @@ INTEGRATION_TEST_FILES = [
     "tests/deployment/test_process_observability.py",
     "tests/deployment/test_github_webhook_autodeploy.py",
     "tests/deployment/test_render_deploy_architecture.py",
+    "tests/deployment/test_reconciler_loop.py",
     "tests/storage/test_remote_worker_storage_auth.py",
     # Web UI domain
     "tests/ui/test_dashboard_js_syntax.py",
