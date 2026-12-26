@@ -7,6 +7,7 @@ GitHub source inspection, environment variable configuration, rollback orchestra
 and application storage file management.
 """
 
+import json
 import os
 import re
 import secrets

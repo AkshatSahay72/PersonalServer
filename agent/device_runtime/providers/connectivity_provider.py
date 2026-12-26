@@ -4,6 +4,7 @@ Connectivity Provider for Device Runtime (D1)
 Exposes network interfaces, Tailscale mesh connectivity, and local reachability.
 """
 
+import os
 import socket
 import subprocess
 from typing import Dict, Any, Optional, List

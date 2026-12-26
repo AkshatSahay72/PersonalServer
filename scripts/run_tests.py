@@ -55,6 +55,7 @@ UNIT_TEST_FILES = [
     "tests/unit/test_thermal_protection.py",
     "tests/unit/test_watchdog_hardening.py",
     "tests/unit/test_login_device_naming.py",
+    "tests/unit/test_audit_missing_imports.py",
     "tests/unit/test_universal_execution_engine_j4.py",
     "tests/unit/test_universal_scheduler_j3.py",
 ]
