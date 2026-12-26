@@ -942,7 +942,8 @@ class RouterHTTPHandler(BaseHTTPRequestHandler):
             }, extra_headers={"Retry-After": "5"})
             return
 
-        if leader_state == "FOLLOWER" and leader_gateway_url and not self.headers.get("X-PersonalServer-Routed-By"):
+        is_local_app = bool(app and local_node_id and app.get("selected_node") == local_node_id and str(app.get("status", "")).upper() == "RUNNING")
+        if leader_state == "FOLLOWER" and leader_gateway_url and not is_local_app and not self.headers.get("X-PersonalServer-Routed-By"):
             self.forward_to_leader(leader_gateway_url, method)
             return
 
