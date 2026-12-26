@@ -484,15 +484,44 @@ def run_app_reconciler_tick(
 ) -> Dict[str, Any]:
     """Leader-only app reconciliation tick. Supports 'report' (default), 'enforce', or 'off'."""
     import os
-    from controller.reconciler import normalize_app_state
+    import urllib.request
+    from controller.reconciler import DEPLOY_TIMEOUTS, PostDeployWatch, normalize_app_state
     from controller.stores import load_apps_db
 
     eff_mode = (mode or os.environ.get("PERSONALSERVER_RECONCILER_MODE", "report")).strip().lower()
     if eff_mode == "off":
         return {"mode": "off", "checked": 0, "actions": []}
 
+    # Persistent 10-minute post-deploy watch surviving restarts & leader changes
+    watch_path = getattr(paths, "data_dir", None)
+    watch_file = (watch_path / "deploy_watch.json") if watch_path else None
+    watch = PostDeployWatch(watch_file=watch_file)
+    watch_actions = []
     apps_db = load_apps_db(paths=paths)
     apps_map = (apps_db.get("apps") or {}) if isinstance(apps_db, dict) else {}
+
+    for watched_id in list(watch.active_watches().keys()):
+        wapp = apps_map.get(watched_id)
+        if not isinstance(wapp, dict):
+            continue
+        wport = wapp.get("host_port") or wapp.get("port")
+        healthy = False
+        if wport:
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{int(wport)}/", timeout=DEPLOY_TIMEOUTS["health_check"]) as wr:
+                    healthy = (200 <= wr.status < 400)
+            except Exception:
+                healthy = False
+        should_rb, rb_reason = watch.record_check(watched_id, healthy)
+        if should_rb:
+            controller_logger.warning(
+                "reconciler.post_deploy_rollback",
+                f"[POST-DEPLOY-WATCH] {watched_id} triggered rollback: {rb_reason}",
+                app_id=watched_id,
+                reason=rb_reason,
+            )
+            watch_actions.append({"app_id": watched_id, "rollback": rb_reason})
+
     actions = []
     for app_id, app in apps_map.items():
         if not isinstance(app, dict):

@@ -1038,6 +1038,31 @@ def handle_app_post(handler: Any, path: str, body: Optional[Dict[str, Any]], tok
             trigger = (body.get("trigger") if body else None) or ("redeploy" if is_redeploy else "manual")
             now_iso = get_current_iso_timestamp()
 
+            # Pre-deploy failsafe gates (CI status, required env vars, leader lease, migration backup)
+            from controller.reconciler import check_pre_deploy_gates, check_migration_safety
+            req_body = body if isinstance(body, dict) else {}
+            ha_mgr = get_ha_manager()
+            has_leader = bool(ha_mgr and ha_mgr.is_leader and ha_mgr.current_lease.is_valid()) if ha_mgr else True
+            target_node_obj = {}
+            if target_node and target_node != "auto":
+                from controller.stores import load_nodes_db
+                target_node_obj = (load_nodes_db().get("nodes") or {}).get(target_node) or {}
+            gates_ok, gate_reasons = check_pre_deploy_gates(
+                app,
+                target_node_obj,
+                has_active_leader=has_leader,
+                ci_status=str(req_body.get("ci_status") or "success"),
+                available_arches=req_body.get("available_arches"),
+                provided_env=req_body.get("env") if isinstance(req_body.get("env"), dict) else None,
+            )
+            if not gates_ok:
+                handler.send_json(400 if has_leader else 503, {"error": "; ".join(gate_reasons), "reasons": gate_reasons})
+                return True
+            mig_ok, mig_msg = check_migration_safety(app, bool(req_body.get("backup_verified", False)))
+            if not mig_ok:
+                handler.send_json(409, {"error": mig_msg})
+                return True
+
             # If GitHub source app, fetch requested branch or commit source
             if source_type == "github":
                 app["status"] = APP_STATE_FETCHING_SOURCE

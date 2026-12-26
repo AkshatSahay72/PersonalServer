@@ -398,9 +398,20 @@ class ApplicationRouter:
         if not selected_node:
             return 504, {"error": "Application host node is temporarily unreachable", "status": 504}, {}
 
-        # Verify selected node is ONLINE in cluster registry
+        # Verify selected node is ONLINE in cluster registry; fail over to stateless standby or show maintenance page
         node_record = nodes_db.get("nodes", {}).get(selected_node)
         if not node_record or str(node_record.get("status", "")).upper() != "ONLINE":
+            from controller.reconciler import can_run_standby, is_stateful_app, render_maintenance_page
+            actual_blk = app.get("actual") if isinstance(app.get("actual"), dict) else {}
+            sb_node_id = actual_blk.get("standby_node_id") or app.get("standby_node_id") or ""
+            sb_port = actual_blk.get("standby_port") or app.get("standby_port")
+            if can_run_standby(app) and sb_node_id and sb_port:
+                sb_rec = nodes_db.get("nodes", {}).get(sb_node_id)
+                if sb_rec and str(sb_rec.get("status", "")).upper() == "ONLINE":
+                    sb_ip = sb_rec.get("ip") or sb_rec.get("tailscale_ip") or sb_rec.get("host") or "127.0.0.1"
+                    return 200, f"http://{sb_ip}:{int(sb_port)}", {"X-PersonalServer-Standby": "true"}
+            if is_stateful_app(app):
+                return 503, {"error": "Primary database node is offline", "maintenance_html": render_maintenance_page(app.get("name") or "Application"), "status": 503}, {}
             return 504, {"error": "Application host node is temporarily unreachable", "status": 504}, {}
 
         # Target IP resolution: local loopback if running on local node, or node IP / Tailscale IP

@@ -241,30 +241,68 @@ def can_switch_route(health_results: List[bool], min_consecutive: int = 3) -> bo
 
 
 class PostDeployWatch:
-    """10-minute post-deploy stability watch triggering auto-rollback on repeated crashes/failures."""
+    """10-minute post-deploy stability watch triggering auto-rollback on repeated crashes/failures.
 
-    def __init__(self, watch_window_sec: float = 600.0, max_failures: int = 3):
+    Supports optional atomic on-disk persistence (``watch_file``) so active watches
+    survive controller restarts and leader changes.
+    """
+
+    def __init__(self, watch_window_sec: float = 600.0, max_failures: int = 3, watch_file: Optional[Any] = None):
+        from pathlib import Path as _Path
         self.watch_window_sec = watch_window_sec
         self.max_failures = max_failures
+        self.watch_file = _Path(watch_file) if watch_file else None
         self._watches: Dict[str, Dict[str, Any]] = {}
+        self.load()
+
+    def load(self) -> None:
+        if not self.watch_file or not self.watch_file.exists():
+            return
+        try:
+            import json as _json
+            data = _json.loads(self.watch_file.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and isinstance(data.get("watches"), dict):
+                self._watches = data["watches"]
+        except Exception:
+            pass
+
+    def save(self) -> None:
+        if not self.watch_file:
+            return
+        try:
+            import json as _json
+            import os as _os
+            self.watch_file.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.watch_file.with_suffix(".tmp")
+            tmp.write_text(_json.dumps({"watches": self._watches}, indent=2), encoding="utf-8")
+            _os.replace(tmp, self.watch_file)
+        except Exception:
+            pass
 
     def start_watch(self, app_id: str, new_digest: str, prev_digest: str, now: Optional[float] = None) -> None:
-        tnow = time.monotonic() if now is None else now
+        tnow = time.time() if now is None else now
         self._watches[app_id] = {
             "started_at": tnow,
             "new_digest": new_digest,
             "prev_digest": prev_digest,
             "failures": 0,
         }
+        self.save()
+
+    def active_watches(self) -> Dict[str, Dict[str, Any]]:
+        self.load()
+        return dict(self._watches)
 
     def record_check(self, app_id: str, healthy: bool, now: Optional[float] = None) -> Tuple[bool, str]:
         """Return (should_rollback, reason)."""
+        self.load()
         rec = self._watches.get(app_id)
         if not rec:
             return False, "not_watching"
-        tnow = time.monotonic() if now is None else now
-        if (tnow - rec["started_at"]) > self.watch_window_sec:
+        tnow = time.time() if now is None else now
+        if (tnow - float(rec["started_at"])) > self.watch_window_sec:
             self._watches.pop(app_id, None)
+            self.save()
             return False, "watch_completed_healthy"
         if healthy:
             return False, "healthy"
@@ -272,7 +310,9 @@ class PostDeployWatch:
         if rec["failures"] >= self.max_failures:
             prev = rec["prev_digest"]
             self._watches.pop(app_id, None)
+            self.save()
             return True, f"auto_rollback_to:{prev or 'previous'}"
+        self.save()
         return False, f"failure_{rec['failures']}_of_{self.max_failures}"
 
 

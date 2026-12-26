@@ -68,6 +68,19 @@ def test_image_pruning_protects_last_3_in_use_and_rollback():
     assert prunable2 == ["img2", "img1"]
 
 
+def test_post_deploy_watch_persists_across_restart(tmp_path):
+    wf = tmp_path / "deploy_watch.json"
+    w1 = PostDeployWatch(watch_window_sec=600.0, max_failures=2, watch_file=wf)
+    w1.start_watch("app-persist", "sha256:new", "sha256:old", now=100.0)
+    # Simulate controller restart / new leader loading from disk
+    w2 = PostDeployWatch(watch_window_sec=600.0, max_failures=2, watch_file=wf)
+    assert "app-persist" in w2.active_watches()
+    assert w2.record_check("app-persist", False, now=150.0)[0] is False
+    should_rb, reason = w2.record_check("app-persist", False, now=200.0)
+    assert should_rb is True and "sha256:old" in reason
+    assert "app-persist" not in w2.active_watches()
+
+
 def test_migration_backup_gate_and_maintenance_page():
     app = {"name": "prayasnex", "runs_migrations": True}
     assert check_migration_safety(app, backup_verified=False)[0] is False
