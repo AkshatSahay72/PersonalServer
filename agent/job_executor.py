@@ -827,7 +827,9 @@ except Exception as e:
                                 build_cmd.extend(["--build-arg", f"{k}={v}"])
                     build_cmd.append(str(src_path))
 
-                    build_res = subprocess.run(build_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=timeout_sec)
+                    from controller.reconciler import DEPLOY_TIMEOUTS as _DEP_TO
+                    build_timeout = min(timeout_sec, _DEP_TO["build"]) if timeout_sec else _DEP_TO["build"]
+                    build_res = subprocess.run(build_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=build_timeout)
                     if build_res.returncode != 0:
                         return {
                             "job_id": job_id,
@@ -1037,7 +1039,9 @@ except Exception as e:
                     build_tag = validate_docker_identifier(params.get("image_tag") or f"personalserver/{app_name}:latest", "Image Tag")
                     build_cmd = ["docker", "build", "-t", build_tag, "-f", str(dockerfile_path), str(src_path)]
 
-                    build_res = subprocess.run(build_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=timeout_sec)
+                    from controller.reconciler import DEPLOY_TIMEOUTS as _DEP_TO
+                    build_timeout = min(timeout_sec, _DEP_TO["build"]) if timeout_sec else _DEP_TO["build"]
+                    build_res = subprocess.run(build_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=build_timeout)
                     if build_res.returncode != 0:
                         return {
                             "job_id": job_id,
@@ -1060,7 +1064,9 @@ except Exception as e:
                             pull_ms = 0
                         else:
                             t_pull0 = time.time()
-                            pull_res = subprocess.run(["docker", "pull", image], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=timeout_sec)
+                            from controller.reconciler import DEPLOY_TIMEOUTS as _DEP_TO
+                            pull_timeout = min(timeout_sec, _DEP_TO["pull"]) if timeout_sec else _DEP_TO["pull"]
+                            pull_res = subprocess.run(["docker", "pull", image], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=pull_timeout)
                             pull_ms = int((time.time() - t_pull0) * 1000)
                             if pull_res.returncode != 0:
                                 return {
@@ -1080,7 +1086,9 @@ except Exception as e:
                             pull_ms = 0
                         else:
                             t_pull0 = time.time()
-                            pull_res = subprocess.run(["udocker", "pull", image], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=timeout_sec)
+                            from controller.reconciler import DEPLOY_TIMEOUTS as _DEP_TO
+                            pull_timeout = min(timeout_sec, _DEP_TO["pull"]) if timeout_sec else _DEP_TO["pull"]
+                            pull_res = subprocess.run(["udocker", "pull", image], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=pull_timeout)
                             pull_ms = int((time.time() - t_pull0) * 1000)
                             if pull_res.returncode != 0:
                                 return {

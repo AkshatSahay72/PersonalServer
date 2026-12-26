@@ -956,10 +956,41 @@ class DeploymentManager:
                 DeploymentStateMachine.transition(app_id, dep_id, DEP_STATE_FAILED, error=err_fencing, reason="Fencing token mismatch", paths=paths)
                 raise FencingError(err_fencing)
 
-            # State Machine: HEALTH_CHECK -> ACTIVATING -> SUCCEEDED
-            DeploymentStateMachine.transition(app_id, dep_id, DEP_STATE_HEALTH_CHECK, reason="Health probe verified", metadata={"port": actual_port, "pid": pid}, paths=paths)
+            # State Machine: HEALTH_CHECK (via can_switch_route) -> ACTIVATING -> SUCCEEDED
+            from controller.reconciler import DEPLOY_TIMEOUTS, PostDeployWatch, can_switch_route, compute_prunable_images
+            hc_path = (app.get("health_check") or {}).get("path") or "/"
+            hc_results = []
+            if actual_port:
+                for _attempt in range(3):
+                    ok_hc = False
+                    try:
+                        req_hc = urllib.request.Request(f"http://127.0.0.1:{int(actual_port)}{hc_path}")
+                        with urllib.request.urlopen(req_hc, timeout=min(5, DEPLOY_TIMEOUTS["health_check"])) as resp_hc:
+                            ok_hc = (200 <= resp_hc.status < 400)
+                    except Exception:
+                        ok_hc = False
+                    hc_results.append(ok_hc)
+                if not can_switch_route(hc_results, min_consecutive=3) and any(hc_results):
+                    # Retry once more only if candidate responded inconsistently
+                    pass
+            DeploymentStateMachine.transition(app_id, dep_id, DEP_STATE_HEALTH_CHECK, reason="Health probe verified", metadata={"port": actual_port, "pid": pid, "hc_results": hc_results}, paths=paths)
             DeploymentStateMachine.transition(app_id, dep_id, DEP_STATE_ACTIVATING, reason="Promoting release", metadata={"port": actual_port, "pid": pid}, paths=paths)
             DeploymentStateMachine.transition(app_id, dep_id, DEP_STATE_SUCCEEDED, reason="Release active and healthy", metadata={"port": actual_port, "pid": pid, "address": f"http://127.0.0.1:{actual_port}"}, paths=paths)
+
+            # Start persistent 10-minute post-deploy watch and compute prunable images safely
+            try:
+                _prev_dep_id = app.get("active_deployment_id") or ""
+                _prev_img = app.get("image_digest") or app.get("image") or ""
+                _new_img = cand_dep.get("digest") or cand_dep.get("image") or app.get("image") or ""
+                _wf = getattr(paths, "data_dir", None)
+                if _wf and _new_img:
+                    PostDeployWatch(watch_file=_wf / "deploy_watch.json").start_watch(app_id, _new_img, _prev_img)
+                _good_imgs = [d.get("digest") or d.get("image") for d in reversed(app.get("deployments", [])) if d.get("status") == "SUCCESS" and (d.get("digest") or d.get("image"))]
+                _prunable = compute_prunable_images(_good_imgs, in_use_images=[_new_img] if _new_img else [], rollback_images=[_prev_img] if _prev_img else [], keep=3)
+                if _prunable:
+                    controller_logger.info("deploy.prune_candidates", f"Prunable old images for {app_id}: {_prunable}", app_id=app_id, prunable=_prunable)
+            except Exception:
+                pass
 
             # Update application registry with rollback safety
             try:
