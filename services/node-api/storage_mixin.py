@@ -412,6 +412,78 @@ class StorageMixin:
             return True
         return False
 
+    def _get_leader_node_api_url(self):
+        """Returns leader's http://<ip>:8080 URL if local node is NOT the active HA leader, else None."""
+        try:
+            with urllib.request.urlopen("http://127.0.0.1:8000/ha/status", timeout=2.0) as resp:
+                ha = json.loads(resp.read().decode("utf-8"))
+        except Exception:
+            return None
+        if not isinstance(ha, dict) or not ha.get("ha_enabled", True):
+            return None
+        if str(ha.get("role", "")).lower() == "leader":
+            return None
+        if not ha.get("lease_valid"):
+            return None
+        leader_url = str(ha.get("leader_url") or "").strip()
+        if not leader_url:
+            return None
+        parsed = urllib.parse.urlparse(leader_url)
+        host = parsed.hostname
+        if not host or host in ("127.0.0.1", "localhost", "0.0.0.0"):
+            return None
+        return f"http://{host}:8080"
+
+    def _forward_share_mutation_to_leader(self, method: str, path: str, query_dict=None, body_bytes=None) -> bool:
+        """
+        Forwards share create/update/expiry/revoke mutations to the active HA leader's
+        :8080 node-api so ha_sync NEVER overwrites newly created tokens with an older
+        leader copy of shares.json. Returns True if forwarded and response was sent.
+        """
+        if self.headers.get("X-PS-Share-Forwarded") == "1":
+            return False
+        leader_api = self._get_leader_node_api_url()
+        if not leader_api:
+            return False
+        target_url = f"{leader_api}{path}"
+        if query_dict:
+            target_url += f"?{urllib.parse.urlencode(query_dict, doseq=True)}"
+        headers = {
+            "User-Agent": "PersonalServer-ShareForward/1.0",
+            "X-PS-Share-Forwarded": "1",
+        }
+        if body_bytes is not None:
+            headers["Content-Type"] = "application/json"
+            headers["Content-Length"] = str(len(body_bytes))
+        node_token = ""
+        enrollment_file = self._app().SECRETS_DIR / "enrollment.token"
+        if enrollment_file.exists():
+            try:
+                node_token = enrollment_file.read_text(encoding="utf-8").strip()
+            except Exception:
+                pass
+        if not node_token:
+            node_token = self._app().get_controller_auth_token()
+        if node_token:
+            headers["Authorization"] = f"Bearer {node_token}"
+        req = urllib.request.Request(target_url, data=body_bytes, headers=headers, method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=15.0) as resp:
+                raw = resp.read()
+                status = resp.status
+        except urllib.error.HTTPError as e:
+            raw = e.read()
+            status = e.code
+        except Exception as e:
+            self.send_json(502, {"error": f"Failed to reach cluster leader for share update: {e}"})
+            return True
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+        return True
+
     def proxy_to_remote_storage(self, remote_endpoint, method, subpath, query_dict=None, body_bytes=None):
         target_url = f"{remote_endpoint.rstrip('/')}{subpath}"
         if query_dict:
@@ -513,6 +585,48 @@ class StorageMixin:
             token_share = None
             if re.match(r'^[a-zA-Z0-9_-]{16,32}$', possible_token):
                 token_share = get_share_by_id(possible_token)
+                # If not found locally on a standby node yet (e.g. just created before ha_sync),
+                # ask the active HA leader once before returning 404.
+                if token_share is None and self.headers.get("X-PS-Share-Forwarded") != "1":
+                    leader_api = self._get_leader_node_api_url()
+                    if leader_api:
+                        qs = f"?{urllib.parse.urlencode(query, doseq=True)}" if query else ""
+                        l_url = f"{leader_api}{path}{qs}"
+                        l_hdrs = {
+                            "Accept": self.headers.get("Accept", "*/*"),
+                            "User-Agent": "PersonalServer-ShareForward/1.0",
+                            "X-PS-Share-Forwarded": "1",
+                        }
+                        if self.headers.get("Cookie"):
+                            l_hdrs["Cookie"] = self.headers.get("Cookie")
+                        try:
+                            l_req = urllib.request.Request(l_url, headers=l_hdrs, method="GET")
+                            with urllib.request.urlopen(l_req, timeout=10.0) as l_resp:
+                                l_body = l_resp.read()
+                                if l_resp.status != 404:
+                                    self.send_response(l_resp.status)
+                                    for hk, hv in l_resp.headers.items():
+                                        if hk.lower() in ("transfer-encoding", "content-length", "connection"):
+                                            continue
+                                        self.send_header(hk, hv)
+                                    self.send_header("Content-Length", str(len(l_body)))
+                                    self.end_headers()
+                                    self.wfile.write(l_body)
+                                    return True
+                        except urllib.error.HTTPError as he:
+                            if he.code != 404:
+                                hb = he.read()
+                                self.send_response(he.code)
+                                for hk, hv in he.headers.items():
+                                    if hk.lower() in ("transfer-encoding", "content-length", "connection"):
+                                        continue
+                                    self.send_header(hk, hv)
+                                self.send_header("Content-Length", str(len(hb)))
+                                self.end_headers()
+                                self.wfile.write(hb)
+                                return True
+                        except Exception:
+                            pass
 
             if token_share is not None:
                 share = token_share
@@ -1895,6 +2009,9 @@ class StorageMixin:
                 self.send_json(400, {"error": "Missing 'path' parameter"})
                 return True
 
+            if self._forward_share_mutation_to_leader("POST", "/storage/share", query, json.dumps(body).encode("utf-8")):
+                return True
+
             req_path = body.get("path", "").strip()
             try:
                 sanitize_relative_path(req_path)
@@ -2035,6 +2152,8 @@ class StorageMixin:
             node_id = body.get("node") or body.get("node_id") or ""
             if not ident:
                 self.send_json(400, {"error": "Missing 'share_id' or 'path'"})
+                return True
+            if self._forward_share_mutation_to_leader("POST", "/storage/share/expiry", query, json.dumps(body).encode("utf-8")):
                 return True
             updated = set_share_expiry(ident, expires_at, node_id)
             if not updated:
@@ -3060,6 +3179,16 @@ class StorageMixin:
             identifier = share_id or req_path
             if not identifier:
                 self.send_json(400, {"error": "Missing 'share_id' or 'path' parameter"})
+                return True
+
+            fwd_q = dict(query) if query else {}
+            if share_id and "share_id" not in fwd_q:
+                fwd_q["share_id"] = [share_id]
+            if req_path and "path" not in fwd_q:
+                fwd_q["path"] = [req_path]
+            if target_node and "node" not in fwd_q:
+                fwd_q["node"] = [target_node]
+            if self._forward_share_mutation_to_leader("DELETE", "/storage/share", fwd_q):
                 return True
 
             revoke_share(identifier, target_node)
