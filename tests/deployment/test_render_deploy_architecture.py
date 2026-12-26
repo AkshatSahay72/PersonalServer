@@ -71,6 +71,8 @@ def test_webhook_bypass_scoped_only_to_github_webhook_post():
     root = Path(__file__).resolve().parents[2]
     app_py = (root / "services" / "node-api" / "app.py").read_text(encoding="utf-8")
     routes_py = (root / "controller" / "http" / "app_routes.py").read_text(encoding="utf-8")
+    gw_py = (root / "services" / "node-api" / "gateway_mixin.py").read_text(encoding="utf-8")
     assert 'if path == "/api/apps/github/webhook":' in app_py
     assert 'if gh_event == "workflow_run":' in routes_py
     assert 'wr_conclusion != "success"' in routes_py
+    assert "X-Hub-Signature-256" in gw_py and "X-GitHub-Delivery" in gw_py

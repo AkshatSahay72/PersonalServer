@@ -180,6 +180,10 @@ class GatewayMixin:
         content_type = self.headers.get("Content-Type")
         if content_type:
             headers["Content-Type"] = content_type
+        for gh_hdr in ("X-GitHub-Event", "X-GitHub-Delivery", "X-GitHub-Hook-ID", "X-Hub-Signature-256"):
+            gh_val = self.headers.get(gh_hdr)
+            if gh_val:
+                headers[gh_hdr] = gh_val
         if body_bytes is not None:
             headers["Content-Length"] = str(len(body_bytes))
 
