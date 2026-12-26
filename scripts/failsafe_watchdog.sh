@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Independent per-service failsafe watchdog for PersonalServer nodes.
-# Checks dependencies in order, restarts ONLY what failed with exponential
-# backoff + retry cap, rotates logs (5 MB x 3), and records runtime/last_repair.json.
+# Checks dependencies in order, restarts ONLY what failed continuously
+# (short anti-stampede cooldown, no 10-minute lockout), prevents duplicate
+# cloudflared/controller processes, rotates logs (5 MB x 3), and records
+# runtime/last_repair.json.
 
 set -u
 
@@ -11,8 +13,7 @@ LOGS_DIR="$BASE_DIR/logs"
 LOG_FILE="$LOGS_DIR/watchdog.log"
 STATE_FILE="$RUNTIME_DIR/watchdog_state.env"
 REPAIR_JSON="$RUNTIME_DIR/last_repair.json"
-MAX_RETRIES=5
-BASE_BACKOFF_SEC=15
+RETRY_COOLDOWN_SEC=15
 
 export PATH="$HOME/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$PATH"
 mkdir -p "$RUNTIME_DIR" "$LOGS_DIR"
@@ -70,7 +71,7 @@ record_repair() {
     local result="$3"
     local detail="${4:-}"
     "$PYTHON_BIN" - "$REPAIR_JSON" "$svc" "$action" "$result" "$detail" <<'PYEOF' 2>/dev/null || true
-import json, sys, datetime
+import json, sys, datetime, os
 path, svc, action, result, detail = sys.argv[1:6]
 data = {
     "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
@@ -82,7 +83,6 @@ data = {
 tmp = path + ".tmp"
 with open(tmp, "w", encoding="utf-8") as f:
     json.dump(data, f, indent=2)
-import os
 os.replace(tmp, path)
 PYEOF
 }
@@ -104,24 +104,14 @@ set_state_val() {
     echo "${key}=${val}" >> "$STATE_FILE"
 }
 
+# Always keep retrying with a short anti-stampede cooldown (no 10-min lockout)
 can_retry() {
     local svc="$1"
-    local now fails last backoff
+    local now last
     now=$(date +%s)
-    fails=$(get_state_val "${svc}_fails")
     last=$(get_state_val "${svc}_last")
-    [ -z "$fails" ] && fails=0
     [ -z "$last" ] && last=0
-    if [ "$fails" -ge "$MAX_RETRIES" ]; then
-        # Reset retry budget after 10 minutes so recovery resumes later without spam
-        if [ $((now - last)) -lt 600 ]; then
-            return 1
-        fi
-        set_state_val "${svc}_fails" "0"
-        fails=0
-    fi
-    backoff=$((BASE_BACKOFF_SEC * (1 << (fails > 4 ? 4 : fails))))
-    if [ $((now - last)) -lt "$backoff" ]; then
+    if [ $((now - last)) -lt "$RETRY_COOLDOWN_SEC" ]; then
         return 1
     fi
     return 0
@@ -154,14 +144,28 @@ mark_attempt() {
     else
         fails=$((fails + 1))
         set_state_val "${svc}_fails" "$fails"
-        record_repair "$svc" "restart" "failed" "$detail (attempt $fails/$MAX_RETRIES)"
-        log_msg "FAILED: $svc restart failed (attempt $fails/$MAX_RETRIES): $detail"
+        record_repair "$svc" "restart" "failed" "$detail (attempt $fails)"
+        log_msg "FAILED: $svc restart failed (attempt $fails): $detail"
     fi
 }
 
 check_port() {
     local port="$1"
     "$PYTHON_BIN" -c "import socket,sys; s=socket.socket(); s.settimeout(1.5); rc=s.connect_ex(('127.0.0.1',$port)); s.close(); sys.exit(0 if rc==0 else 1)" 2>/dev/null
+}
+
+wait_for_port() {
+    local port="$1"
+    local tries="$2"
+    local i=0
+    while [ "$i" -lt "$tries" ]; do
+        if check_port "$port"; then
+            return 0
+        fi
+        sleep 1
+        i=$((i + 1))
+    done
+    return 1
 }
 
 # 1. Dependency: Tailscale (Linux non-Termux)
@@ -200,51 +204,54 @@ if [ "$IS_TERMUX" = false ] && command -v docker >/dev/null 2>&1; then
     fi
 fi
 
-# 4. HA Controller (:8000)
+# 4. HA Controller (:8000) — never spawn duplicate if process exists; wait up to 12s for bind
 if [ -f "$BASE_DIR/controller/controller.py" ]; then
-    if pgrep -f "[c]ontroller/controller.py" >/dev/null 2>&1 && check_port 8000; then
-        mark_ok "controller"
+    if pgrep -f "[c]ontroller/controller.py" >/dev/null 2>&1; then
+        if check_port 8000; then
+            mark_ok "controller"
+        fi
     elif can_retry "controller"; then
         nohup "$PYTHON_BIN" "$BASE_DIR/controller/controller.py" start --host 0.0.0.0 --port 8000 --role auto </dev/null >> "$LOGS_DIR/controller.log" 2>&1 &
         echo $! > "$RUNTIME_DIR/controller.pid"
-        sleep 2
-        if pgrep -f "[c]ontroller/controller.py" >/dev/null 2>&1 && check_port 8000; then
+        if wait_for_port 8000 12; then
             mark_ok "controller"
             mark_attempt "controller" "true" "pid $(cat "$RUNTIME_DIR/controller.pid")"
         else
-            mark_attempt "controller" "false" "port 8000 not listening"
+            mark_attempt "controller" "false" "port 8000 not listening after 12s"
         fi
     fi
 fi
 
 # 5. Node API (:8080)
 if [ -f "$BASE_DIR/services/node-api/app.py" ]; then
-    if pgrep -f "[s]ervices/node-api/app.py" >/dev/null 2>&1 && check_port 8080; then
-        mark_ok "node_api"
+    if pgrep -f "[s]ervices/node-api/app.py" >/dev/null 2>&1; then
+        if check_port 8080; then
+            mark_ok "node_api"
+        fi
     elif can_retry "node_api"; then
         nohup "$PYTHON_BIN" "$BASE_DIR/services/node-api/app.py" </dev/null >> "$LOGS_DIR/node-api.log" 2>&1 &
         echo $! > "$RUNTIME_DIR/node-api.pid"
-        sleep 2
-        if pgrep -f "[s]ervices/node-api/app.py" >/dev/null 2>&1 && check_port 8080; then
+        if wait_for_port 8080 8; then
             mark_attempt "node_api" "true" "pid $(cat "$RUNTIME_DIR/node-api.pid")"
         else
-            mark_attempt "node_api" "false" "port 8080 not listening"
+            mark_attempt "node_api" "false" "port 8080 not listening after 8s"
         fi
     fi
 fi
 
 # 6. App Router (:8088)
 if [ -f "$BASE_DIR/router/app_router.py" ]; then
-    if pgrep -f "[r]outer/app_router.py" >/dev/null 2>&1 && check_port 8088; then
-        mark_ok "app_router"
+    if pgrep -f "[r]outer/app_router.py" >/dev/null 2>&1; then
+        if check_port 8088; then
+            mark_ok "app_router"
+        fi
     elif can_retry "app_router"; then
         nohup "$PYTHON_BIN" "$BASE_DIR/router/app_router.py" </dev/null >> "$LOGS_DIR/app_router.log" 2>&1 &
         echo $! > "$RUNTIME_DIR/app-router.pid"
-        sleep 1
-        if pgrep -f "[r]outer/app_router.py" >/dev/null 2>&1 && check_port 8088; then
+        if wait_for_port 8088 6; then
             mark_attempt "app_router" "true" "pid $(cat "$RUNTIME_DIR/app-router.pid")"
         else
-            mark_attempt "app_router" "false" "port 8088 not listening"
+            mark_attempt "app_router" "false" "port 8088 not listening after 6s"
         fi
     fi
 fi
@@ -265,10 +272,10 @@ if [ -f "$BASE_DIR/agent/node-agent.py" ]; then
     fi
 fi
 
-# 8. Cloudflare Tunnel (only if token file exists)
+# 8. Cloudflare Tunnel (only if token file exists; match full cmdline to prevent duplicates)
 TOKEN_FILE="$BASE_DIR/config/secrets/cloudflared.token"
 if [ -f "$TOKEN_FILE" ] && command -v cloudflared >/dev/null 2>&1; then
-    if pgrep -x cloudflared >/dev/null 2>&1; then
+    if pgrep -f "[c]loudflared tunnel" >/dev/null 2>&1; then
         mark_ok "cloudflared"
     elif can_retry "cloudflared"; then
         export GODEBUG="netdns=go"
@@ -281,7 +288,7 @@ if [ -f "$TOKEN_FILE" ] && command -v cloudflared >/dev/null 2>&1; then
         nohup cloudflared tunnel --no-prechecks run --token-file "$TOKEN_FILE" </dev/null >> "$LOGS_DIR/cloudflared.log" 2>&1 &
         echo $! > "$RUNTIME_DIR/cloudflared.pid"
         sleep 2
-        if pgrep -x cloudflared >/dev/null 2>&1; then
+        if pgrep -f "[c]loudflared tunnel" >/dev/null 2>&1; then
             mark_attempt "cloudflared" "true" "pid $(cat "$RUNTIME_DIR/cloudflared.pid")"
         else
             mark_attempt "cloudflared" "false" "cloudflared exited"
@@ -306,6 +313,7 @@ fi
 if [ "$IS_TERMUX" = true ]; then
     if ! pgrep -f "[p]s-android-watchdog" >/dev/null 2>&1; then
         nohup bash -c "exec -a ps-android-watchdog bash -c 'while true; do sleep 60; bash \"$BASE_DIR/scripts/failsafe_watchdog.sh\"; done'" </dev/null >> "$LOG_FILE" 2>&1 &
+        echo $! > "$RUNTIME_DIR/watchdog_loop.pid"
         log_msg "WATCHDOG_GUARD: respawned ps-android-watchdog loop"
     fi
 elif command -v systemctl >/dev/null 2>&1; then
