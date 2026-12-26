@@ -80,24 +80,65 @@ def _is_share_expired(share: Dict[str, Any]) -> bool:
         return False
 
 
+def _normalize_target_node(node_id: Optional[str]) -> str:
+    val = (node_id or "").strip()
+    if val.lower() in ("auto", "cluster", "local", "self", "default", "none", "null"):
+        return ""
+    return val
+
+
+def _node_aliases(node_id: str, paths: Optional[Any] = None) -> set:
+    """Returns lowercased set of matching identifiers (node_id and display name) from nodes.json."""
+    clean = _normalize_target_node(node_id)
+    if not clean:
+        return set()
+    aliases = {clean.lower()}
+    try:
+        curr_paths = paths or get_controller_paths()
+        nodes_file = getattr(curr_paths, "nodes_file", curr_paths.data_dir / "nodes.json")
+        if nodes_file.exists():
+            data = json.loads(nodes_file.read_text(encoding="utf-8"))
+            nodes_map = data.get("nodes", {}) if isinstance(data, dict) else {}
+            for nid, rec in nodes_map.items():
+                if not isinstance(rec, dict):
+                    continue
+                n_name = str(rec.get("name") or rec.get("node_name") or "").strip()
+                cand_ids = {str(nid).strip().lower()}
+                if n_name:
+                    cand_ids.add(n_name.lower())
+                if clean.lower() in cand_ids:
+                    aliases.update(cand_ids)
+    except Exception:
+        pass
+    return aliases
+
+
+def _node_matches(share_node: str, target_node: str, paths: Optional[Any] = None) -> bool:
+    s_clean = _normalize_target_node(share_node)
+    t_clean = _normalize_target_node(target_node)
+    if not t_clean or not s_clean:
+        return True
+    if s_clean.lower() == t_clean.lower():
+        return True
+    return bool(_node_aliases(s_clean, paths) & _node_aliases(t_clean, paths))
+
+
 def find_active_share(node_id: str, rel_path: str, paths: Optional[Any] = None) -> Optional[Dict[str, Any]]:
     """
     Finds the active (non-revoked, non-expired) share record for a given node and relative file path.
-    Matches exact canonical path, with case-normalized fallback for cross-platform tolerance.
+    Matches exact canonical path, with case-normalized fallback and node ID/display-name aliasing.
     """
     if not rel_path:
         return None
     clean_path = rel_path.replace("\\", "/").strip("/")
-    target_node = (node_id or "").strip()
-    if target_node.lower() in ("auto", "cluster", "local", "self", "default", "none", "null"):
-        target_node = ""
+    target_node = _normalize_target_node(node_id)
 
     db = load_shares_db(paths)
     for share in db.get("shares", {}).values():
         if not share.get("revoked", False) and not _is_share_expired(share):
             s_node = (share.get("node_id") or "").strip()
             s_path = (share.get("path") or "").replace("\\", "/").strip("/")
-            if (s_path == clean_path or s_path.lower() == clean_path.lower()) and (not target_node or not s_node or s_node == target_node):
+            if (s_path == clean_path or s_path.lower() == clean_path.lower()) and _node_matches(s_node, target_node, paths):
                 return share
     return None
 
@@ -132,7 +173,7 @@ def set_share_expiry(share_id_or_path: str, expires_at: str = "", node_id: Optio
                 if not s.get("revoked", False):
                     s_path = (s.get("path") or "").replace("\\", "/").strip("/")
                     s_node = (s.get("node_id") or "").strip()
-                    if s_path == clean_path and (not target_node or not s_node or s_node == target_node):
+                    if s_path == clean_path and _node_matches(s_node, target_node, paths):
                         target = s
                         break
         if not target or target.get("revoked", False):
@@ -199,7 +240,7 @@ def create_share(node_id: str, rel_path: str, filename: str = "", is_dir: bool =
             if not s.get("revoked", False):
                 s_node = (s.get("node_id") or "").strip()
                 s_path = (s.get("path") or "").replace("\\", "/").strip("/")
-                if (s_path == clean_path or s_path.lower() == clean_path.lower()) and (not target_node or not s_node or s_node == target_node):
+                if (s_path == clean_path or s_path.lower() == clean_path.lower()) and _node_matches(s_node, target_node, paths):
                     s["revoked"] = True
 
         # Generate fresh, unguessable URL-safe identifier (16 bytes = 22 base64url chars)
@@ -280,7 +321,7 @@ def find_active_folder_share_for_path(node_id: str, rel_path: str, paths: Option
             if not share.get("revoked", False) and (share.get("is_dir") or share.get("item_type") == "folder"):
                 s_node = (share.get("node_id") or "").strip()
                 s_path = (share.get("path") or "").replace("\\", "/").strip("/")
-                if (s_path == prefix or s_path.lower() == prefix.lower()) and (not target_node or not s_node or s_node == target_node):
+                if (s_path == prefix or s_path.lower() == prefix.lower()) and _node_matches(s_node, target_node, paths):
                     return share
     return None
 
@@ -317,7 +358,7 @@ def revoke_share(share_id_or_path: str, node_id: Optional[str] = None, paths: Op
             if not s.get("revoked", False):
                 s_node = (s.get("node_id") or "").strip()
                 s_path = (s.get("path") or "").replace("\\", "/").strip("/")
-                if (s_path == clean_path or s_path.lower() == clean_path.lower()) and (not target_node or not s_node or s_node == target_node):
+                if (s_path == clean_path or s_path.lower() == clean_path.lower()) and _node_matches(s_node, target_node, paths):
                     s["revoked"] = True
                     revoked_any = True
                     if s.get("is_dir") or s.get("item_type") == "folder":

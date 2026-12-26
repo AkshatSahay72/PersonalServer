@@ -748,6 +748,14 @@ class StorageMixin:
             clean_rel_path = "/".join(segs)
             target_node = query.get("node", [""])[0]
 
+            # If ?node= is omitted, look up the active share record by path first so ANY node
+            # knows which cluster node holds the shared data (fixes 404 "File not found").
+            pre_share = None
+            if not target_node:
+                pre_share = find_active_share("", clean_rel_path) or find_active_folder_share_for_path("", clean_rel_path)
+                if pre_share and pre_share.get("node_id"):
+                    target_node = str(pre_share["node_id"]).strip()
+
             is_local, remote_endpoint = self._app().resolve_target_node_endpoint(target_node)
             if remote_endpoint == "INVALID":
                 self.send_json(404, {"error": "Storage node not found", "status": 404})
@@ -755,7 +763,10 @@ class StorageMixin:
 
             if not is_local and remote_endpoint:
                 encoded_sub = "/".join(urllib.parse.quote(s) for s in clean_rel_path.split("/"))
-                self.proxy_to_remote_storage(remote_endpoint, "GET", f"/share/{encoded_sub}", query)
+                proxy_q = dict(query)
+                if target_node and "node" not in proxy_q:
+                    proxy_q["node"] = [target_node]
+                self.proxy_to_remote_storage(remote_endpoint, "GET", f"/share/{encoded_sub}", proxy_q)
                 return True
 
             try:
@@ -879,8 +890,8 @@ class StorageMixin:
             self.serve_storage_file_inline(target_file)
             return True
 
-        # 3c. Storage Subsystem: GET /storage/share (or /storage/shares)
-        if path in ("/storage/share", "/storage/shares"):
+        # 3c. Storage Subsystem: GET /storage/share (single-item share lookup)
+        if path == "/storage/share":
             if not self.check_auth():
                 self.send_json(401, {"error": "Unauthorized"})
                 return True

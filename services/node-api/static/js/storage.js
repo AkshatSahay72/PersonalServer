@@ -1111,7 +1111,7 @@ window.toggleFileSharing = async function (event) {
   if (copyBtn) copyBtn.textContent = "Copy Link";
 
   const isEnabling = event.target.checked;
-  if (statusText) statusText.textContent = isEnabling ? "ON" : "OFF";
+  if (toggleInput) toggleInput.disabled = true;
 
   try {
     const cleanNode = currentSharingNode || ((selectedStorageNode && selectedStorageNode !== "auto") ? selectedStorageNode : "");
@@ -1134,6 +1134,7 @@ window.toggleFileSharing = async function (event) {
       if (!canonicalUrl) {
         throw new Error("Server did not return a canonical share URL");
       }
+      if (statusText) statusText.textContent = "ON";
       if (urlInput) urlInput.value = canonicalUrl;
       currentShareTokenUrl = res.token_url || "";
       _updateSharePinUI(!!res.pin_protected);
@@ -1146,7 +1147,9 @@ window.toggleFileSharing = async function (event) {
         method: "DELETE"
       });
 
+      if (statusText) statusText.textContent = "OFF";
       if (urlInput) urlInput.value = "";
+      currentShareTokenUrl = "";
       if (linkSection) linkSection.style.display = "none";
       if (privateSection) privateSection.style.display = "block";
     }
@@ -1157,6 +1160,8 @@ window.toggleFileSharing = async function (event) {
       errorEl.textContent = err.message || "Action failed";
       errorEl.style.display = "block";
     }
+  } finally {
+    if (toggleInput) toggleInput.disabled = false;
   }
 };
 
