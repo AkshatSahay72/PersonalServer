@@ -157,6 +157,7 @@ def main() -> int:
     ap.add_argument("--verify-restore", action="store_true")
     ap.add_argument("--extra", action="append", default=[])
     ap.add_argument("--copy-to", action="append", default=[], help="user@host:remote_dir targets")
+    ap.add_argument("--ssh-port", type=int, default=22, help="SSH port for --copy-to scp targets (e.g. 8022 for Termux)")
     args = ap.parse_args()
 
     backup_dir = Path(args.backup_dir).resolve()
@@ -213,7 +214,11 @@ def main() -> int:
     copied = []
     for dest in args.copy_to:
         try:
-            subprocess.run(["scp", "-o", "ConnectTimeout=8", str(final_archive), str(final_archive) + ".sha256", dest], check=True, capture_output=True, timeout=60)
+            cmd = ["scp", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8"]
+            if args.ssh_port and args.ssh_port != 22:
+                cmd.extend(["-P", str(args.ssh_port)])
+            cmd.extend([str(final_archive), str(final_archive) + ".sha256", dest])
+            subprocess.run(cmd, check=True, capture_output=True, timeout=60)
             copied.append({"target": dest, "ok": True})
         except Exception as e:
             copied.append({"target": dest, "ok": False, "error": str(e)})
