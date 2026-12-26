@@ -1010,6 +1010,9 @@ class StorageMixin:
                 self.send_json(401, {"error": "Unauthorized"})
                 return True
 
+            if self._forward_share_mutation_to_leader("GET", "/storage/share", query):
+                return True
+
             target_node = query.get("node", [""])[0]
             req_path = query.get("path", [""])[0]
 
