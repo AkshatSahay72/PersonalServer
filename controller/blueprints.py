@@ -309,32 +309,66 @@ def fetch_github_source(
         else:
             url = f"https://codeload.github.com/{repository}/tar.gz/refs/heads/{branch}"
 
-        req = urllib.request.Request(url, headers={"User-Agent": "PersonalServer-SourceDeployer/1.0"})
-        try:
-            with urllib.request.urlopen(req, timeout=30) as resp:
-                import io
-                import tarfile
-                tar_bytes = resp.read()
-                tar_fp = io.BytesIO(tar_bytes)
-                with tarfile.open(fileobj=tar_fp, mode="r:gz") as tar:
-                    members = tar.getmembers()
-                    if not members:
-                        raise ValueError("Empty repository archive.")
-                    top_name = members[0].name.split("/")[0]
-                    root_prefix = top_name + "/"
-                    if "-" in top_name:
-                        cand_sha = top_name.split("-")[-1]
-                        if cand_sha and re.match(r'^[0-9a-fA-F]{7,40}$', cand_sha):
-                            resolved_commit = cand_sha
+        def _download_github_tarball(download_url: str) -> bytes:
+            req = urllib.request.Request(download_url, headers={"User-Agent": "PersonalServer-SourceDeployer/1.0"})
+            try:
+                with urllib.request.urlopen(req, timeout=30) as resp:
+                    return resp.read()
+            except urllib.error.HTTPError:
+                raise
+            except urllib.error.URLError as e:
+                if "unknown url type" not in str(e.reason).lower():
+                    raise
+                import shutil as _shutil
+                import subprocess as _subprocess
+                curl_bin = _shutil.which("curl")
+                if not curl_bin:
+                    raise
+                proc = _subprocess.run(
+                    [curl_bin, "-sSL", "-w", "\n__HTTP_CODE__:%{http_code}", "--max-time", "30",
+                     "-H", "User-Agent: PersonalServer-SourceDeployer/1.0", download_url],
+                    capture_output=True,
+                    timeout=35,
+                )
+                if proc.returncode != 0:
+                    raise urllib.error.URLError(proc.stderr.decode("utf-8", "ignore").strip() or f"curl failed ({proc.returncode})")
+                marker = b"\n__HTTP_CODE__:"
+                raw = proc.stdout
+                if marker in raw:
+                    body, code_raw = raw.rsplit(marker, 1)
+                    try:
+                        code = int(code_raw.strip())
+                    except ValueError:
+                        code = 0
+                    if code >= 400:
+                        raise urllib.error.HTTPError(download_url, code, f"HTTP {code}", None, None)
+                    return body
+                return raw
 
-                    for member in members:
-                        rel_path = member.name[len(root_prefix):] if member.name.startswith(root_prefix) else member.name
-                        if not rel_path or rel_path.startswith("/") or ".." in rel_path:
-                            continue
-                        member.name = rel_path
-                        dest_path = (target_source_dir / rel_path).resolve()
-                        dest_path.relative_to(target_source_dir)
-                        tar.extract(member, path=target_source_dir)
+        try:
+            import io
+            import tarfile
+            tar_bytes = _download_github_tarball(url)
+            tar_fp = io.BytesIO(tar_bytes)
+            with tarfile.open(fileobj=tar_fp, mode="r:gz") as tar:
+                members = tar.getmembers()
+                if not members:
+                    raise ValueError("Empty repository archive.")
+                top_name = members[0].name.split("/")[0]
+                root_prefix = top_name + "/"
+                if "-" in top_name:
+                    cand_sha = top_name.split("-")[-1]
+                    if cand_sha and re.match(r'^[0-9a-fA-F]{7,40}$', cand_sha):
+                        resolved_commit = cand_sha
+
+                for member in members:
+                    rel_path = member.name[len(root_prefix):] if member.name.startswith(root_prefix) else member.name
+                    if not rel_path or rel_path.startswith("/") or ".." in rel_path:
+                        continue
+                    member.name = rel_path
+                    dest_path = (target_source_dir / rel_path).resolve()
+                    dest_path.relative_to(target_source_dir)
+                    tar.extract(member, path=target_source_dir)
         except urllib.error.HTTPError as e:
             if e.code == 404:
                 target_desc = f"commit '{commit_sha}'" if commit_sha else f"branch '{branch}'"
