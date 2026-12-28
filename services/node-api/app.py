@@ -1139,8 +1139,8 @@ document.getElementById('cmd-box').textContent = code
                     self.send_json(401, {"error": f"Cloudflare Access JWT rejected: {reason}", "auth_required": True})
                     return
                 iat = (claims or {}).get("iat")
-                if isinstance(iat, (int, float)) and (time.time() - float(iat)) > 86400:
-                    self.send_json(401, {"error": "Recent sign-in required for remote actions (>24h old)", "auth_required": True})
+                if isinstance(iat, (int, float)) and (time.time() - float(iat)) > 604800:
+                    self.send_json(401, {"error": "Recent sign-in required for remote actions (>7d old)", "auth_required": True})
                     return
                 actor = str((claims or {}).get("email") or "operator")
             elif not self.check_auth(require_explicit=True):
