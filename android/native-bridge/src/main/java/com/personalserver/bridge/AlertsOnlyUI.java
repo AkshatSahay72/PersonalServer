@@ -123,12 +123,7 @@ public class AlertsOnlyUI {
         wv.setWebViewClient(new WebViewClient() {
             @Override
             public void onPageFinished(WebView view, String url) {
-                if (url == null) return;
-                if (url.contains("/cdn-cgi/access/logout")) {
-                    view.loadUrl(AlertsNotifier.ALERTS_URL);
-                    return;
-                }
-                if (!url.startsWith("https://server.akshatsahay.in/api/mobile/alerts")) {
+                if (url == null || !url.startsWith("https://server.akshatsahay.in/api/mobile/alerts")) {
                     return;
                 }
                 String cookie = CookieManager.getInstance().getCookie("https://server.akshatsahay.in/");
@@ -139,7 +134,7 @@ public class AlertsOnlyUI {
                 }
             }
         });
-        wv.loadUrl(forceReauth ? "https://server.akshatsahay.in/cdn-cgi/access/logout" : AlertsNotifier.ALERTS_URL);
+        wv.loadUrl(AlertsNotifier.ALERTS_URL);
         wrap.addView(wv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         activity.setContentView(wrap);
     }
