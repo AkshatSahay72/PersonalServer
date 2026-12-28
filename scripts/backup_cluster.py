@@ -213,15 +213,27 @@ def main() -> int:
 
     copied = []
     for dest in args.copy_to:
-        try:
-            cmd = ["scp", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8"]
-            if args.ssh_port and args.ssh_port != 22:
-                cmd.extend(["-P", str(args.ssh_port)])
-            cmd.extend([str(final_archive), str(final_archive) + ".sha256", dest])
-            subprocess.run(cmd, check=True, capture_output=True, timeout=60)
-            copied.append({"target": dest, "ok": True})
-        except Exception as e:
-            copied.append({"target": dest, "ok": False, "error": str(e)})
+        cmd = ["scp", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10"]
+        if args.ssh_port and args.ssh_port != 22:
+            cmd.extend(["-P", str(args.ssh_port)])
+        cmd.extend([str(final_archive), str(final_archive) + ".sha256", dest])
+        last_err = ""
+        ok = False
+        attempts = 0
+        for attempt in range(1, 4):
+            attempts = attempt
+            try:
+                subprocess.run(cmd, check=True, capture_output=True, timeout=60)
+                ok = True
+                break
+            except Exception as e:
+                last_err = str(e)
+                if attempt < 3:
+                    time.sleep(5 * attempt)
+        if ok:
+            copied.append({"target": dest, "ok": True, "attempts": attempts})
+        else:
+            copied.append({"target": dest, "ok": False, "attempts": attempts, "error": last_err})
 
     meta = {
         "timestamp": datetime.now(timezone.utc).isoformat(),

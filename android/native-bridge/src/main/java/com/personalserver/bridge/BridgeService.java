@@ -41,6 +41,30 @@ public class BridgeService extends Service {
     private static volatile String lastStartError = null;
     private LocalBridgeServer bridgeServer;
     private PowerManager.WakeLock wakeLock;
+    private final android.os.Handler selfHealHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable selfHealTask = new Runnable() {
+        @Override
+        public void run() {
+            if (!running) {
+                return;
+            }
+            final LocalBridgeServer srv = bridgeServer;
+            if (srv != null && !srv.isListening()) {
+                Log.w(TAG, "Self-heal: loopback IPC :8765 not listening, rebinding...");
+                new Thread(() -> {
+                    try {
+                        boolean ok = srv.startAndAwaitBind(LocalBridgeServer.DEFAULT_START_TIMEOUT_MS);
+                        Log.i(TAG, "Self-heal rebind result: " + ok);
+                    } catch (Exception e) {
+                        Log.w(TAG, "Self-heal rebind error: " + e.getMessage());
+                    }
+                }, "ps-ipc-self-heal").start();
+            }
+            // Refresh 30-minute WakeLock continuously while running
+            acquireWakeLock();
+            selfHealHandler.postDelayed(this, 60_000L);
+        }
+    };
 
     public static boolean isProcessActive() {
         return serviceCreated || running || activeInstance != null;
@@ -212,6 +236,8 @@ public class BridgeService extends Service {
             }
             Notification activeNotification = buildNotification("Loopback IPC active on 127.0.0.1:" + LocalBridgeServer.DEFAULT_PORT);
             startForegroundWithCompat(activeNotification);
+            selfHealHandler.removeCallbacks(selfHealTask);
+            selfHealHandler.postDelayed(selfHealTask, 60_000L);
             Log.i(TAG, "PersonalServer Bridge Service started on 127.0.0.1:" + LocalBridgeServer.DEFAULT_PORT);
             return START_STICKY;
         }
@@ -243,6 +269,7 @@ public class BridgeService extends Service {
     }
 
     private void stopServiceResources() {
+        selfHealHandler.removeCallbacks(selfHealTask);
         recordingActive = false;
         activeRecordingSessionId = null;
         liveCallActive = false;

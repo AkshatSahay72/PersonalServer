@@ -168,6 +168,29 @@ def cmd_pin(adb: str, args: argparse.Namespace) -> int:
     return pin_endpoint(adb, f"{ip}:{port}", args.port)
 
 
+ACC_CANONICAL = "com.personalserver.bridge/com.personalserver.bridge.TailscaleAccessibilityService"
+ACC_SHORT = "com.personalserver.bridge/.TailscaleAccessibilityService"
+
+
+def _merge_accessibility_services(cur_acc: str) -> tuple:
+    """Append TailscaleAccessibilityService cleanly without duplicating or dropping other apps."""
+    raw_items = [s.strip() for s in (cur_acc or "").split(":") if s.strip() and s.strip().lower() != "null"]
+    dedup = []
+    has_ours = False
+    for s in raw_items:
+        if s in (ACC_CANONICAL, ACC_SHORT):
+            if not has_ours:
+                dedup.append(ACC_CANONICAL)
+                has_ours = True
+            continue
+        if s not in dedup:
+            dedup.append(s)
+    changed = (not has_ours) or (dedup != raw_items)
+    if not has_ours:
+        dedup.append(ACC_CANONICAL)
+    return ":".join(dedup), changed
+
+
 def cmd_harden(adb: str, args: argparse.Namespace) -> int:
     nodes = load_nodes()
     ip, port = resolve_target(args.target, nodes, DEFAULT_ADB_PORT)
@@ -175,24 +198,28 @@ def cmd_harden(adb: str, args: argparse.Namespace) -> int:
     run_adb(adb, ["connect", ep])
 
     # Append TailscaleAccessibilityService WITHOUT overwriting other enabled accessibility services
-    acc_target = "com.personalserver.bridge/.TailscaleAccessibilityService"
     _rc, cur_acc, _err = run_adb(adb, ["-s", ep, "shell", "settings get secure enabled_accessibility_services"])
-    cur_list = [s.strip() for s in (cur_acc or "").split(":") if s.strip() and s.strip().lower() != "null"]
-    if acc_target not in cur_list:
-        cur_list.append(acc_target)
-    merged_acc = ":".join(cur_list)
+    merged_acc, _ = _merge_accessibility_services(cur_acc)
 
     commands = [
         "dumpsys deviceidle whitelist +com.personalserver.bridge",
         "dumpsys deviceidle whitelist +com.termux",
         "dumpsys deviceidle whitelist +com.termux.boot",
+        "dumpsys deviceidle whitelist +com.tailscale.ipn",
         "appops set com.personalserver.bridge RUN_IN_BACKGROUND allow",
         "appops set com.personalserver.bridge RUN_ANY_IN_BACKGROUND allow",
         "appops set com.personalserver.bridge SYSTEM_ALERT_WINDOW allow",
         "appops set com.termux RUN_IN_BACKGROUND allow",
         "appops set com.termux RUN_ANY_IN_BACKGROUND allow",
+        "appops set com.termux WAKE_LOCK allow",
+        "appops set com.tailscale.ipn RUN_IN_BACKGROUND allow",
+        "appops set com.tailscale.ipn RUN_ANY_IN_BACKGROUND allow",
+        "appops set com.tailscale.ipn WAKE_LOCK allow",
         "settings put global adaptive_battery_management_enabled 0",
         "settings put global app_standby_enabled 0",
+        "settings put global wifi_sleep_policy 2",
+        "settings put secure always_on_vpn_app com.tailscale.ipn",
+        "settings put secure always_on_vpn_lockdown 0",
         "device_config set_sync_disabled_for_tests persistent",
         "device_config put activity_manager max_phantom_processes 2147483647",
         "settings put global settings_enable_monitor_phantom_procs false",
@@ -291,23 +318,61 @@ def cmd_repair(adb: str, args: argparse.Namespace) -> int:
         if bat.get("hot"):
             entry["warnings"].append(f"Phone temperature high ({bat['temp_c']}C) - throttle heavy jobs")
 
-        # Accessibility check (append-only, never overwrite other services)
+        # Accessibility check (append-only, deduplicated, never overwrite other services)
         _, cur_acc, _ = run_adb(adb, ["-s", ep, "shell", "settings get secure enabled_accessibility_services"])
-        cur_list = [s.strip() for s in (cur_acc or "").split(":") if s.strip() and s.strip().lower() != "null"]
-        if acc_target not in cur_list:
-            cur_list.append(acc_target)
-            run_adb(adb, ["-s", ep, "shell", f"settings put secure enabled_accessibility_services {':'.join(cur_list)}"])
+        merged_acc, acc_changed = _merge_accessibility_services(cur_acc)
+        if acc_changed:
+            run_adb(adb, ["-s", ep, "shell", f"settings put secure enabled_accessibility_services {merged_acc}"])
             run_adb(adb, ["-s", ep, "shell", "settings put secure accessibility_enabled 1"])
-            entry["actions"].append("re-enabled TailscaleAccessibilityService (preserved existing services)")
+            entry["actions"].append("re-enabled/deduped TailscaleAccessibilityService (preserved existing services)")
 
-        # Verify battery exemption
+        # Verify battery exemptions (including Tailscale) + Always-on VPN + Wi-Fi sleep + phantom killer
         _, wl_out, _ = run_adb(adb, ["-s", ep, "shell", "dumpsys deviceidle whitelist"])
-        for pkg in ("com.personalserver.bridge", "com.termux"):
+        for pkg in ("com.personalserver.bridge", "com.termux", "com.tailscale.ipn"):
             if pkg not in (wl_out or ""):
                 run_adb(adb, ["-s", ep, "shell", f"dumpsys deviceidle whitelist +{pkg}"])
+                run_adb(adb, ["-s", ep, "shell", f"appops set {pkg} RUN_IN_BACKGROUND allow"])
+                run_adb(adb, ["-s", ep, "shell", f"appops set {pkg} RUN_ANY_IN_BACKGROUND allow"])
+                run_adb(adb, ["-s", ep, "shell", f"appops set {pkg} WAKE_LOCK allow"])
                 entry["actions"].append(f"restored battery exemption for {pkg}")
 
-        # Verify Bridge & Termux processes
+        _, vpn_out, _ = run_adb(adb, ["-s", ep, "shell", "settings get secure always_on_vpn_app"])
+        if (vpn_out or "").strip() != "com.tailscale.ipn":
+            run_adb(adb, ["-s", ep, "shell", "settings put secure always_on_vpn_app com.tailscale.ipn"])
+            run_adb(adb, ["-s", ep, "shell", "settings put secure always_on_vpn_lockdown 0"])
+            entry["actions"].append("enabled always_on_vpn_app=com.tailscale.ipn (lockdown=0)")
+
+        _, ws_out, _ = run_adb(adb, ["-s", ep, "shell", "settings get global wifi_sleep_policy"])
+        if (ws_out or "").strip() != "2":
+            run_adb(adb, ["-s", ep, "shell", "settings put global wifi_sleep_policy 2"])
+            entry["actions"].append("set wifi_sleep_policy=2")
+
+        # Verify & auto-recover Bridge and Termux processes (e.g. after com.vivo.abe force-stop)
+        _, bridge_pid, _ = run_adb(adb, ["-s", ep, "shell", "pidof com.personalserver.bridge || true"])
+        if not (bridge_pid or "").strip():
+            run_adb(adb, ["-s", ep, "shell", "monkey -p com.personalserver.bridge -c android.intent.category.LAUNCHER 1"])
+            entry["actions"].append("restarted com.personalserver.bridge")
+            # Re-ensure accessibility right after restarting Bridge
+            run_adb(adb, ["-s", ep, "shell", f"settings put secure enabled_accessibility_services {merged_acc}"])
+            run_adb(adb, ["-s", ep, "shell", "settings put secure accessibility_enabled 1"])
+
+        _, termux_pid, _ = run_adb(adb, ["-s", ep, "shell", "pidof com.termux || true"])
+        if not (termux_pid or "").strip():
+            run_adb(adb, ["-s", ep, "shell", "input keyevent 224"])
+            run_adb(adb, ["-s", ep, "shell", "monkey -p com.termux -c android.intent.category.LAUNCHER 1"])
+            run_adb(
+                adb,
+                [
+                    "-s",
+                    ep,
+                    "shell",
+                    "am startservice -n com.termux/.app.RunCommandService -a com.termux.RUN_COMMAND "
+                    "--es com.termux.RUN_COMMAND_PATH /data/data/com.termux/files/home/.termux/boot/start-personalserver.sh "
+                    "--ez com.termux.RUN_COMMAND_BACKGROUND true",
+                ],
+            )
+            entry["actions"].append("restarted com.termux and triggered start-personalserver.sh")
+
         _, ps_out, _ = run_adb(adb, ["-s", ep, "shell", "pidof com.personalserver.bridge com.termux || true"])
         entry["processes_alive"] = bool((ps_out or "").strip())
 
