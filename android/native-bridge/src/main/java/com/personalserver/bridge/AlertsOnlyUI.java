@@ -78,7 +78,7 @@ public class AlertsOnlyUI {
         AlertsNotifier.schedulePeriodicJob(activity);
 
         if (notifier.getCookie().isEmpty()) {
-            showSignInWebView();
+            showSignInWebView(false);
         } else {
             showMainScreen();
             triggerCheckNow();
@@ -86,7 +86,7 @@ public class AlertsOnlyUI {
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private void showSignInWebView() {
+    private void showSignInWebView(boolean forceReauth) {
         LinearLayout wrap = new LinearLayout(activity);
         wrap.setOrientation(LinearLayout.VERTICAL);
         wrap.setBackgroundColor(BG_PAGE);
@@ -102,23 +102,36 @@ public class AlertsOnlyUI {
         head.setPadding(dp(4), dp(10), dp(4), dp(8));
         wrap.addView(head);
 
+        CookieManager cm = CookieManager.getInstance();
+        cm.setAcceptCookie(true);
+        if (forceReauth) {
+            // Only expire CF_Authorization when the user explicitly tapped "Sign in",
+            // so Cloudflare presents a fresh OTP login instead of bouncing back with a stale JWT.
+            cm.setCookie("https://server.akshatsahay.in", "CF_Authorization=; Max-Age=0; Path=/; Secure");
+            cm.flush();
+            notifier.setCookie("");
+        }
+
         WebView wv = new WebView(activity);
         WebSettings ws = wv.getSettings();
         ws.setJavaScriptEnabled(true);
         ws.setDomStorageEnabled(true);
         ws.setCacheMode(WebSettings.LOAD_NO_CACHE);
-        CookieManager.getInstance().setAcceptCookie(true);
-        CookieManager.getInstance().setAcceptThirdPartyCookies(wv, true);
+        cm.setAcceptThirdPartyCookies(wv, true);
         notifier.setUserAgent(ws.getUserAgentString());
         wv.setBackgroundColor(BG_PAGE);
         wv.setWebViewClient(new WebViewClient() {
             @Override
             public void onPageFinished(WebView view, String url) {
-                if (url == null || !url.startsWith("https://server.akshatsahay.in/api/mobile/alerts")) {
+                if (url == null) return;
+                if (url.contains("/cdn-cgi/access/logout")) {
+                    view.loadUrl(AlertsNotifier.ALERTS_URL);
                     return;
                 }
-                CookieManager cm = CookieManager.getInstance();
-                String cookie = cm.getCookie("https://server.akshatsahay.in/");
+                if (!url.startsWith("https://server.akshatsahay.in/api/mobile/alerts")) {
+                    return;
+                }
+                String cookie = CookieManager.getInstance().getCookie("https://server.akshatsahay.in/");
                 if (cookie != null && cookie.contains("CF_Authorization=")) {
                     notifier.setCookie(cookie);
                     showMainScreen();
@@ -126,7 +139,7 @@ public class AlertsOnlyUI {
                 }
             }
         });
-        wv.loadUrl(AlertsNotifier.ALERTS_URL);
+        wv.loadUrl(forceReauth ? "https://server.akshatsahay.in/cdn-cgi/access/logout" : AlertsNotifier.ALERTS_URL);
         wrap.addView(wv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         activity.setContentView(wrap);
     }
@@ -216,7 +229,7 @@ public class AlertsOnlyUI {
         Button tabFix = makeBtn("Fixes", false);
         tabW.setOnClickListener(v -> { showingLogins = false; renderCached(); });
         tabL.setOnClickListener(v -> { showingLogins = true; renderCached(); });
-        tabAuth.setOnClickListener(v -> showSignInWebView());
+        tabAuth.setOnClickListener(v -> showSignInWebView(true));
         tabFix.setOnClickListener(v -> showRemoteFixesDialog());
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.rightMargin = dp(6);
@@ -243,7 +256,7 @@ public class AlertsOnlyUI {
             String res = notifier.pollOnce();
             activity.runOnUiThread(() -> {
                 if ("auth_required".equals(res)) {
-                    showSignInWebView();
+                    showSignInWebView(false);
                 } else {
                     renderCached();
                 }
@@ -266,7 +279,7 @@ public class AlertsOnlyUI {
         if (!lastErr.isEmpty()) {
             addCard("Error", lastErr, RED);
             Button signInBtn = makeBtn("Sign in via Cloudflare Access", true);
-            signInBtn.setOnClickListener(v -> showSignInWebView());
+            signInBtn.setOnClickListener(v -> showSignInWebView(true));
             LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             slp.bottomMargin = dp(10);
             content.addView(signInBtn, slp);
