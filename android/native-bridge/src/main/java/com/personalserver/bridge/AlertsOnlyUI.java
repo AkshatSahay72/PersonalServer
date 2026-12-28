@@ -365,7 +365,8 @@ public class AlertsOnlyUI {
         if (statusText != null) statusText.setText("Running " + action + " on " + nodeName + "...");
         Executors.newSingleThreadExecutor().execute(() -> {
             String title = nodeName + " — " + action;
-            String body;
+            int httpCode = 0;
+            String rawBody;
             try {
                 java.net.URL url = new java.net.URL("https://server.akshatsahay.in/api/mobile/actions");
                 java.net.HttpURLConnection conn = (java.net.HttpURLConnection) url.openConnection();
@@ -382,24 +383,176 @@ public class AlertsOnlyUI {
                 payload.put("action", action);
                 byte[] bytes = payload.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
                 conn.getOutputStream().write(bytes);
-                int code = conn.getResponseCode();
-                java.io.InputStream is = (code >= 200 && code < 300) ? conn.getInputStream() : conn.getErrorStream();
+                httpCode = conn.getResponseCode();
+                java.io.InputStream is = (httpCode >= 200 && httpCode < 300) ? conn.getInputStream() : conn.getErrorStream();
                 java.io.BufferedReader br = new java.io.BufferedReader(new java.io.InputStreamReader(is));
                 StringBuilder sb = new StringBuilder();
                 String ln;
                 while ((ln = br.readLine()) != null) sb.append(ln);
                 br.close();
-                body = "HTTP " + code + "\n" + sb.toString();
+                rawBody = sb.toString();
             } catch (Exception e) {
-                body = "Failed: " + e.getMessage();
+                rawBody = e.getMessage() != null ? e.getMessage() : "Request failed";
             }
-            final String finalBody = body;
-            activity.runOnUiThread(() -> new android.app.AlertDialog.Builder(activity)
-                    .setTitle(title)
-                    .setMessage(finalBody.length() > 1800 ? finalBody.substring(0, 1800) + "..." : finalBody)
-                    .setPositiveButton("OK", null)
-                    .show());
+            final int finalCode = httpCode;
+            final String finalRaw = rawBody;
+            activity.runOnUiThread(() -> showActionResultDialog(title, finalCode, finalRaw));
         });
+    }
+
+    private static String stripAnsi(String s) {
+        if (s == null) return "";
+        return s.replaceAll("\\u001B\\[[0-9;]*[A-Za-z]", "").replace("\r", "");
+    }
+
+    private void showActionResultDialog(String title, int httpCode, String rawBody) {
+        boolean isOk = httpCode >= 200 && httpCode < 300;
+        String metaLine = httpCode > 0 ? "HTTP " + httpCode : "Network error";
+        String outputText = rawBody == null ? "" : rawBody;
+        String errText = "";
+
+        try {
+            JSONObject obj = new JSONObject(rawBody);
+            if (obj.has("ok")) isOk = obj.optBoolean("ok", isOk);
+            String via = obj.optString("via", "").replace("_", " ");
+            long durMs = obj.optLong("duration_ms", -1);
+            StringBuilder meta = new StringBuilder(isOk ? "SUCCESS" : "FAILED");
+            if (httpCode > 0) meta.append(" · HTTP ").append(httpCode);
+            if (durMs >= 0) meta.append(" · ").append(String.format(java.util.Locale.US, "%.1fs", durMs / 1000.0));
+            if (!via.isEmpty()) meta.append(" · ").append(via);
+            metaLine = meta.toString();
+            outputText = obj.optString("output", "");
+            errText = obj.optString("error", "");
+            if (outputText.isEmpty() && errText.isEmpty()) {
+                outputText = obj.toString(2);
+            }
+        } catch (Exception ignored) {
+            // Non-JSON response; show stripped text as-is
+        }
+
+        android.app.Dialog dialog = new android.app.Dialog(activity);
+        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+
+        LinearLayout root = new LinearLayout(activity);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackground(panelBg(BG_PAGE, BORDER));
+        root.setPadding(dp(14), dp(14), dp(14), dp(12));
+
+        TextView tvTitle = new TextView(activity);
+        tvTitle.setText(title);
+        tvTitle.setTextColor(TEXT_MAIN);
+        tvTitle.setTextSize(15);
+        tvTitle.setTypeface(null, Typeface.BOLD);
+        root.addView(tvTitle);
+
+        TextView tvMeta = new TextView(activity);
+        tvMeta.setText(metaLine);
+        tvMeta.setTextColor(isOk ? GREEN : RED);
+        tvMeta.setTextSize(11);
+        tvMeta.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        tvMeta.setPadding(0, dp(4), 0, dp(10));
+        root.addView(tvMeta);
+
+        ScrollView sv = new ScrollView(activity);
+        LinearLayout list = new LinearLayout(activity);
+        list.setOrientation(LinearLayout.VERTICAL);
+
+        if (!errText.isEmpty()) {
+            list.addView(buildReportRow("Error", "FAIL", stripAnsi(errText), RED));
+        }
+
+        String cleanOut = stripAnsi(outputText).trim();
+        if (!cleanOut.isEmpty()) {
+            String[] lines = cleanOut.split("\\n");
+            for (String rawLine : lines) {
+                String line = rawLine.trim();
+                if (line.isEmpty()) continue;
+                // Skip decorative ASCII rulers and table header
+                if (line.matches("^[=\\-_]{3,}$")) continue;
+                if (line.equalsIgnoreCase("PersonalServer Diagnostic Engine (Doctor)")) continue;
+                if (line.toUpperCase(java.util.Locale.US).startsWith("SERVICE") && line.contains("|") && line.toUpperCase(java.util.Locale.US).contains("STATE")) continue;
+
+                if (line.contains("|")) {
+                    String[] cols = line.split("\\|");
+                    String svc = cols.length > 0 ? cols[0].trim() : "";
+                    String st = cols.length > 1 ? cols[1].trim() : "";
+                    String detail = cols.length > 2 ? cols[2].trim() : "";
+                    int col = st.toUpperCase(java.util.Locale.US).contains("OK")
+                            || st.toUpperCase(java.util.Locale.US).contains("HEALTHY")
+                            || st.toUpperCase(java.util.Locale.US).contains("RUNNING")
+                            ? GREEN
+                            : (st.toUpperCase(java.util.Locale.US).contains("WARN")
+                            || st.toUpperCase(java.util.Locale.US).contains("SKIP") ? YELLOW : RED);
+                    list.addView(buildReportRow(svc, st, detail, col));
+                } else {
+                    TextView tvLine = new TextView(activity);
+                    tvLine.setText(line);
+                    int lCol = line.contains("[HEALTHY]") ? GREEN : (line.contains("[WARN") ? YELLOW : (line.contains("[FAIL") || line.contains("[ERROR") ? RED : TEXT_MUTED));
+                    tvLine.setTextColor(lCol);
+                    tvLine.setTextSize(12);
+                    tvLine.setPadding(dp(2), dp(2), dp(2), dp(4));
+                    list.addView(tvLine);
+                }
+            }
+        }
+        sv.addView(list);
+        LinearLayout.LayoutParams svLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+        svLp.bottomMargin = dp(10);
+        root.addView(sv, svLp);
+
+        Button okBtn = makeBtn("Close", true);
+        okBtn.setOnClickListener(v -> dialog.dismiss());
+        root.addView(okBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        dialog.setContentView(root);
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+            int screenH = activity.getResources().getDisplayMetrics().heightPixels;
+            int screenW = activity.getResources().getDisplayMetrics().widthPixels;
+            dialog.getWindow().setLayout(Math.round(screenW * 0.94f), Math.round(screenH * 0.78f));
+        }
+        dialog.show();
+    }
+
+    private LinearLayout buildReportRow(String service, String state, String detail, int stateColor) {
+        LinearLayout row = new LinearLayout(activity);
+        row.setOrientation(LinearLayout.VERTICAL);
+        row.setBackground(panelBg(BG_PANEL, BORDER));
+        row.setPadding(dp(10), dp(8), dp(10), dp(8));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = dp(6);
+        row.setLayoutParams(lp);
+
+        LinearLayout top = new LinearLayout(activity);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView tvSvc = new TextView(activity);
+        tvSvc.setText(service);
+        tvSvc.setTextColor(TEXT_MAIN);
+        tvSvc.setTextSize(13);
+        tvSvc.setTypeface(null, Typeface.BOLD);
+        top.addView(tvSvc, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        if (!state.isEmpty()) {
+            TextView tvSt = new TextView(activity);
+            tvSt.setText(state);
+            tvSt.setTextColor(stateColor);
+            tvSt.setTextSize(11);
+            tvSt.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+            top.addView(tvSt);
+        }
+        row.addView(top);
+
+        if (!detail.isEmpty()) {
+            TextView tvDet = new TextView(activity);
+            tvDet.setText(detail);
+            tvDet.setTextColor(TEXT_MUTED);
+            tvDet.setTextSize(11);
+            tvDet.setPadding(0, dp(3), 0, 0);
+            row.addView(tvDet);
+        }
+        return row;
     }
 
     private void addCard(String title, String body, int accent) {
