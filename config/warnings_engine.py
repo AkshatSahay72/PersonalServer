@@ -399,25 +399,28 @@ def record_login_activity(
         logins_db["events"] = [e for e in events if (_parse_iso(e.get("timestamp")) or datetime.now(timezone.utc)) >= cutoff][-500:]
         _write_json_atomic(LOGINS_FILE, logins_db)
 
-    where = ", ".join(p for p in (country or "", ip or "") if p) or "unknown location"
-    if ev["new_device"]:
-        upsert_warning(
-            key=f"login:device:{device_id}",
-            severity="warning",
-            summary=f"New device login: {custom_name or device_label} — {email or 'unknown'} ({where})",
-            node="access",
-            manual_step="Review in Warnings -> Login Activity and click Mark trusted (or Rename) if it was you.",
-            category="security",
-        )
-    if is_new_country:
-        upsert_warning(
-            key=f"login:country:{country}",
-            severity="critical",
-            summary=f"Login from new country: {country} on {custom_name or device_label} ({email or 'unknown'}, {ip or 'unknown'})",
-            node="access",
-            manual_step="Verify this login immediately in Warnings -> Login Activity.",
-            category="security",
-        )
+    # Login activity is still recorded in login_activity.json above, but login
+    # warnings/notifications are disabled by default (set PS_LOGIN_ALERTS=1 to re-enable).
+    if os.environ.get("PS_LOGIN_ALERTS", "0").strip() == "1":
+        where = ", ".join(p for p in (country or "", ip or "") if p) or "unknown location"
+        if ev["new_device"]:
+            upsert_warning(
+                key=f"login:device:{device_id}",
+                severity="warning",
+                summary=f"New device login: {custom_name or device_label} — {email or 'unknown'} ({where})",
+                node="access",
+                manual_step="Review in Warnings -> Login Activity and click Mark trusted (or Rename) if it was you.",
+                category="security",
+            )
+        if is_new_country:
+            upsert_warning(
+                key=f"login:country:{country}",
+                severity="critical",
+                summary=f"Login from new country: {country} on {custom_name or device_label} ({email or 'unknown'}, {ip or 'unknown'})",
+                node="access",
+                manual_step="Verify this login immediately in Warnings -> Login Activity.",
+                category="security",
+            )
     return ev
 
 
