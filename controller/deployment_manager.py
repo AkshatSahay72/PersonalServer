@@ -683,6 +683,20 @@ class DeploymentManager:
         nodes_db = load_nodes_db(paths=paths)
         jobs_db = load_jobs_db(paths=paths)
 
+        # If a specific node was requested for a Docker/container app, verify it actually
+        # supports genuine Docker Engine; otherwise auto-route to an eligible Docker node
+        # instead of failing on an Android phone with "Docker executable not found on PATH".
+        needs_docker = "container_runtime:docker" in req_caps
+        if node_override and node_override in nodes_db.get("nodes", {}) and needs_docker:
+            ov_node = nodes_db["nodes"][node_override]
+            ov_caps = set((ov_node.get("capabilities") or []) + (ov_node.get("system", {}).get("capabilities") or []))
+            ov_docker = bool(ov_node.get("docker_capable")) or ("container_runtime:docker" in ov_caps) or (
+                str((ov_node.get("system") or {}).get("platform", "")).lower() not in ("android", "android-termux")
+                and bool((ov_node.get("runtimes") or {}).get("docker"))
+            )
+            if not ov_docker:
+                node_override = None
+
         if node_override:
             if node_override in nodes_db.get("nodes", {}):
                 selected_node = node_override
@@ -705,6 +719,26 @@ class DeploymentManager:
             decision = ResourceScheduler.select_node(reqs, nodes_db, cluster_jobs=jobs_db.get("jobs", {}))
             selected_node = decision.get("selected_node")
             if not selected_node:
+                # If a registered node DOES have Docker but is temporarily offline/busy,
+                # leave the deployment QUEUED waiting for it instead of hard-failing.
+                if needs_docker:
+                    has_registered_docker_node = any(
+                        bool(n.get("docker_capable"))
+                        or "container_runtime:docker" in ((n.get("capabilities") or []) + (n.get("system", {}).get("capabilities") or []))
+                        or bool((n.get("runtimes") or {}).get("docker"))
+                        for n in nodes_db.get("nodes", {}).values()
+                        if isinstance(n, dict)
+                    )
+                    if has_registered_docker_node:
+                        wait_msg = "Waiting for an eligible Docker node to come online."
+                        DeploymentStateMachine.transition(app_id, dep_id, DEP_STATE_QUEUED, reason=wait_msg, paths=paths)
+                        return {
+                            "app_id": app_id,
+                            "deployment_id": dep_id,
+                            "status": DEP_STATE_QUEUED,
+                            "message": wait_msg,
+                            "node": None,
+                        }
                 rejection = f"No eligible worker node available for requirements: {decision.get('reason') or list(decision.get('rejected', {}).values())}"
                 DeploymentStateMachine.transition(app_id, dep_id, DEP_STATE_FAILED, error=rejection, paths=paths)
                 raise DeploymentError(rejection)
