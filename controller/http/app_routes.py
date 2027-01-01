@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 from common.time_utils import get_current_iso_timestamp
+from controller.ha_helper import get_ha_manager
 from controller.blueprints import (
     APP_STORAGE_ROOT,
     allocate_host_port,
