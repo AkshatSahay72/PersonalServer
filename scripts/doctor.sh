@@ -16,6 +16,12 @@ else
     exit 2
 fi
 
+# Shorthand: scripts/doctor.sh pair <node-alias> [pair_port] [code] [--connect-port <port>]
+if [ "${1:-}" = "pair" ]; then
+    shift
+    exec "$PYTHON_BIN" "$BASE_DIR/scripts/adb_remote.py" pair "$@"
+fi
+
 # Convert convenience subcommands (fix, repair, recover, adb-fix) to CLI flags
 ARGS=()
 RUN_ADB_FIX=0

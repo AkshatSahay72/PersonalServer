@@ -132,19 +132,55 @@ def cmd_connect(adb: str, args: argparse.Namespace) -> int:
     return overall
 
 
+def _resolve_pair_ip(target: str, nodes: Dict[str, dict]) -> Tuple[str, str]:
+    """Resolve an alias (exact or substring like 'realme'/'vivo') or raw IP for pairing."""
+    if target in nodes:
+        return target, str(nodes[target]["ip"])
+    low = target.lower()
+    for alias, entry in nodes.items():
+        if low in alias.lower() or low in str(entry.get("name", "")).lower():
+            return alias, str(entry["ip"])
+    return target, target
+
+
 def cmd_pair(adb: str, args: argparse.Namespace) -> int:
-    pair_endpoint = f"{args.ip}:{args.pair_port}"
-    rc, out, err = run_adb(adb, ["pair", pair_endpoint, args.code])
+    nodes = load_nodes()
+    label, ip = _resolve_pair_ip(args.target, nodes)
+    print(f"Pairing target: {label} ({ip})")
+
+    pair_port = args.pair_port
+    if not pair_port:
+        raw_port = input("Pairing port: ").strip()
+        if not raw_port.isdigit():
+            print("Invalid pairing port.", file=sys.stderr)
+            return 2
+        pair_port = int(raw_port)
+
+    code = (args.code or "").strip()
+    if not code:
+        code = input("6-digit pairing code: ").strip()
+    if not code:
+        print("Pairing code is required.", file=sys.stderr)
+        return 2
+
+    pair_endpoint = f"{ip}:{pair_port}"
+    rc, out, err = run_adb(adb, ["pair", pair_endpoint, code])
     print(f"pair {pair_endpoint}: {out or err}")
     if rc != 0:
         return rc
 
-    if args.connect_port:
-        connect_ep = f"{args.ip}:{args.connect_port}"
-        rc, out, err = run_adb(adb, ["connect", connect_ep])
-        print(f"connect {connect_ep}: {out or err}")
-        if rc == 0 and args.pin:
-            return pin_endpoint(adb, connect_ep, DEFAULT_ADB_PORT)
+    connect_port = args.connect_port
+    if not connect_port and sys.stdin.isatty() and not args.pair_port:
+        raw_conn = input(f"Connect port from Wireless Debugging screen (Enter for {DEFAULT_ADB_PORT}): ").strip()
+        if raw_conn.isdigit():
+            connect_port = int(raw_conn)
+
+    target_conn_port = connect_port or DEFAULT_ADB_PORT
+    connect_ep = f"{ip}:{target_conn_port}"
+    rc, out, err = run_adb(adb, ["connect", connect_ep])
+    print(f"connect {connect_ep}: {out or err}")
+    if rc == 0 and not args.no_pin and target_conn_port != DEFAULT_ADB_PORT:
+        return pin_endpoint(adb, connect_ep, DEFAULT_ADB_PORT)
     return 0
 
 
@@ -297,13 +333,13 @@ def cmd_repair(adb: str, args: argparse.Namespace) -> int:
 
         if dev_state == "unauthorized":
             entry["state"] = "unauthorized"
-            entry["manual_step"] = f"Accept Wireless Debugging prompt on phone or re-pair: python3 scripts/adb_remote.py pair {ip} <pair_port> <code> --connect-port <port> --pin"
+            entry["manual_step"] = f"Accept Wireless Debugging prompt on phone or run: scripts/doctor.sh pair {key}"
             overall = 1
             report["nodes"][key] = entry
             continue
         if not connected or dev_state != "device":
             entry["state"] = dev_state
-            entry["manual_step"] = f"Enable Wireless Debugging on phone and run: python3 scripts/adb_remote.py pair {ip} <pair_port> <code> --connect-port <port> --pin"
+            entry["manual_step"] = f"Enable Wireless Debugging on phone and run: scripts/doctor.sh pair {key}"
             overall = 1
             report["nodes"][key] = entry
             continue
@@ -401,12 +437,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_conn.add_argument("target", nargs="?", default="")
     p_conn.add_argument("--port", type=int, default=DEFAULT_ADB_PORT)
 
-    p_pair = sub.add_parser("pair", help="Pair over Tailscale Wireless Debugging")
-    p_pair.add_argument("ip")
-    p_pair.add_argument("pair_port", type=int)
-    p_pair.add_argument("code")
+    p_pair = sub.add_parser("pair", help="Pair over Tailscale Wireless Debugging (alias or IP; prompts if args omitted)")
+    p_pair.add_argument("target", help="Node alias (e.g. realme-5-pro, vivo-y31, realme, vivo) or Tailscale IP")
+    p_pair.add_argument("pair_port", nargs="?", type=int, default=0)
+    p_pair.add_argument("code", nargs="?", default="")
     p_pair.add_argument("--connect-port", type=int, default=0)
-    p_pair.add_argument("--pin", action="store_true", help="Pin adbd to TCP port 5555 after connecting")
+    p_pair.add_argument("--pin", action="store_true", help="Kept for compatibility; pinning to :5555 is now the default")
+    p_pair.add_argument("--no-pin", action="store_true", help="Do not pin adbd to TCP port 5555 after connecting")
 
     p_pin = sub.add_parser("pin", help="Pin adbd on a connected node to TCP port 5555")
     p_pin.add_argument("target")
