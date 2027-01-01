@@ -658,6 +658,8 @@ def handle_app_post(handler: Any, path: str, body: Optional[Dict[str, Any]], tok
                 try:
                     fetch_res = fetch_github_source(app_id, repo, branch, root_dir)
                     validated_blueprint = fetch_res.get("blueprint")
+                    if fetch_res.get("root_directory"):
+                        root_dir = fetch_res["root_directory"]
                     if blueprint_input:
                         validated_blueprint = parse_and_validate_blueprint(blueprint_input, apps_db, app_id)
                 except Exception as e:
@@ -667,7 +669,8 @@ def handle_app_post(handler: Any, path: str, body: Optional[Dict[str, Any]], tok
                     "type": "github",
                     "repository": repo,
                     "branch": branch,
-                    "root_directory": root_dir
+                    "root_directory": root_dir,
+                    "dockerfile": fetch_res.get("dockerfile_path") or source.get("dockerfile") or "Dockerfile",
                 }
             else:
                 # Container Image Deployment

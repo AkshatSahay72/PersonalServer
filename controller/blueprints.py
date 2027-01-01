@@ -264,12 +264,118 @@ def parse_and_validate_blueprint(blueprint_input: Any, apps_db: Optional[Dict[st
     return sanitized_blueprint
 
 
+def normalize_root_directory(root_directory: Optional[str]) -> str:
+    """Normalize user-supplied repo root directory so '/backend' becomes 'backend'.
+
+    Leading slashes are stripped so Path(repo_dir) / root never escapes to host '/'.
+    Real parent-directory escapes ('..') are still rejected by resolved.relative_to().
+    """
+    raw = str(root_directory or ".").strip().replace("\\", "/")
+    while raw.startswith("/"):
+        raw = raw[1:]
+    while raw.startswith("./"):
+        raw = raw[2:]
+    raw = raw.rstrip("/")
+    return raw if raw else "."
+
+
+def _dockerfile_needs_repo_root(df_path: Path) -> bool:
+    """Return True if a subdir Dockerfile copies paths relative to repo root."""
+    try:
+        text = df_path.read_text(encoding="utf-8", errors="replace")
+    except Exception:
+        return False
+    sub_name = df_path.parent.name
+    for line in text.splitlines():
+        s = line.strip()
+        if not s.upper().startswith("COPY "):
+            continue
+        if f" {sub_name} " in s or f" {sub_name}/" in s or s.startswith("COPY requirements.txt") or s.startswith("COPY database"):
+            return True
+    return False
+
+
+def _parse_render_yaml(text: str, repo_name: str) -> Optional[Dict[str, Any]]:
+    """Minimal pure-stdlib parser for Render's render.yaml service definitions."""
+    services = []
+    cur: Optional[Dict[str, Any]] = None
+    cur_env: Optional[Dict[str, Any]] = None
+    in_env_vars = False
+
+    for raw in text.splitlines():
+        line = raw.rstrip()
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        indent = len(line) - len(line.lstrip(" "))
+
+        if stripped.startswith("- type:"):
+            if cur:
+                services.append(cur)
+            cur = {
+                "type": stripped.split(":", 1)[1].strip(),
+                "name": repo_name,
+                "runtime": "python",
+                "rootDir": ".",
+                "envVars": [],
+            }
+            cur_env = None
+            in_env_vars = False
+            continue
+        if cur is None:
+            continue
+
+        if stripped == "envVars:":
+            in_env_vars = True
+            cur_env = None
+            continue
+
+        if in_env_vars:
+            if stripped.startswith("- key:"):
+                cur_env = {"key": stripped.split(":", 1)[1].strip().strip("\"'")}
+                cur["envVars"].append(cur_env)
+                continue
+            if cur_env is not None and indent >= 6 and ":" in stripped:
+                ek, ev = stripped.split(":", 1)
+                ek = ek.strip()
+                ev = ev.strip().strip("\"'")
+                if ek == "value":
+                    cur_env["value"] = ev
+                elif ek == "sync":
+                    cur_env["sync"] = ev.lower() == "true"
+                continue
+            if indent <= 4:
+                in_env_vars = False
+                cur_env = None
+
+        if ":" in stripped:
+            k, v = stripped.split(":", 1)
+            k = k.strip()
+            v = v.strip().strip("\"'")
+            if k in ("name", "runtime", "env", "buildCommand", "startCommand", "healthCheckPath", "dockerfilePath", "dockerContext"):
+                if k == "env":
+                    cur["runtime"] = v
+                else:
+                    cur[k] = v
+            elif k == "rootDir":
+                cur["rootDir"] = normalize_root_directory(v)
+
+    if cur:
+        services.append(cur)
+    if not services:
+        return None
+    for s in services:
+        s.setdefault("route", f"/{s.get('name', repo_name)}")
+    return {"version": "1.0", "source": "render.yaml", "services": services}
+
+
 def fetch_github_source(
     app_id: str,
     repository: str,
     branch: str = "main",
     root_directory: str = ".",
-    commit_sha: Optional[str] = None
+    commit_sha: Optional[str] = None,
+    dockerfile_path: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Fetches GitHub source repository into sandboxed application storage directory:
@@ -379,8 +485,9 @@ def fetch_github_source(
         except Exception as e:
             raise RuntimeError(f"Failed to fetch GitHub repository '{repository}': {e}")
 
-    # Inspect fetched source for blueprint, Dockerfile, or native Python entrypoint
-    resolved_root = (target_source_dir / (root_directory or ".")).resolve()
+    # Normalize leading '/' so '/backend' never escapes to host root '/backend'
+    root_directory = normalize_root_directory(root_directory)
+    resolved_root = (target_source_dir / root_directory).resolve()
     try:
         resolved_root.relative_to(target_source_dir)
     except ValueError:
@@ -391,17 +498,64 @@ def fetch_github_source(
     if not bp_file.exists():
         bp_file = resolved_root / "personalserver.yml"
 
-    is_blueprint_file = bp_file.exists()
-    dockerfile_file = resolved_root / "Dockerfile"
-    dockerfile_found = dockerfile_file.exists()
+    render_file = resolved_root / "render.yaml"
+    if not render_file.exists():
+        render_file = resolved_root / "render.yml"
+    if not render_file.exists():
+        root_render = target_source_dir / "render.yaml"
+        if root_render.exists():
+            render_file = root_render
 
+    is_blueprint_file = bp_file.exists()
+    is_render_file = (not is_blueprint_file) and render_file.exists()
+
+    # Check explicit dockerfile_path, then resolved_root/Dockerfile, then common subdirs
+    clean_df = normalize_root_directory(dockerfile_path or "Dockerfile")
+    if clean_df == ".":
+        clean_df = "Dockerfile"
+    dockerfile_file = (resolved_root / clean_df)
+    if not dockerfile_file.exists():
+        dockerfile_file = (target_source_dir / clean_df)
+
+    recommended_root = root_directory
+    recommended_df = clean_df
+    if not dockerfile_file.exists() and root_directory == ".":
+        for cand in ("backend/Dockerfile", "server/Dockerfile", "api/Dockerfile"):
+            cand_path = target_source_dir / cand
+            if cand_path.exists():
+                dockerfile_file = cand_path
+                recommended_df = cand
+                if _dockerfile_needs_repo_root(cand_path):
+                    recommended_root = "."
+                else:
+                    recommended_root = str(cand_path.parent.relative_to(target_source_dir)).replace("\\", "/")
+                break
+    elif dockerfile_file.exists() and root_directory != ".":
+        if _dockerfile_needs_repo_root(dockerfile_file):
+            recommended_root = "."
+            recommended_df = str(dockerfile_file.relative_to(target_source_dir)).replace("\\", "/")
+
+    dockerfile_found = dockerfile_file.exists()
+    if dockerfile_found:
+        try:
+            recommended_df = str(dockerfile_file.resolve().relative_to(target_source_dir)).replace("\\", "/")
+        except ValueError:
+            pass
+
+    app_name = repository.split("/")[-1].lower().replace(".", "-")
     if is_blueprint_file:
         try:
             blueprint = parse_and_validate_blueprint(bp_file.read_text(encoding="utf-8"))
         except Exception as e:
             raise ValueError(f"Invalid blueprint file {bp_file.name}: {e}")
+    elif is_render_file:
+        parsed_render = _parse_render_yaml(render_file.read_text(encoding="utf-8", errors="replace"), app_name)
+        if parsed_render:
+            blueprint = parsed_render
+            if dockerfile_found:
+                blueprint["services"][0]["dockerfile"] = recommended_df
+                blueprint["services"][0]["rootDir"] = recommended_root
     elif (resolved_root / "app.py").exists() or (resolved_root / "main.py").exists() or (resolved_root / "server.py").exists():
-        app_name = repository.split("/")[-1].lower().replace(".", "-")
         blueprint = {
             "version": "1.0",
             "services": [
@@ -409,14 +563,13 @@ def fetch_github_source(
                     "type": "web",
                     "name": app_name,
                     "runtime": "python",
-                    "rootDir": root_directory or ".",
+                    "rootDir": recommended_root,
                     "route": f"/{app_name}",
                     "envVars": []
                 }
             ]
         }
     elif dockerfile_found:
-        app_name = repository.split("/")[-1].lower().replace(".", "-")
         blueprint = {
             "version": "1.0",
             "services": [
@@ -424,26 +577,28 @@ def fetch_github_source(
                     "type": "web",
                     "name": app_name,
                     "runtime": "docker",
-                    "rootDir": root_directory or ".",
-                    "dockerfile": "Dockerfile",
+                    "rootDir": recommended_root,
+                    "dockerfile": recommended_df,
                     "route": f"/{app_name}",
                     "envVars": []
                 }
             ]
         }
     else:
-        raise ValueError("No 'personalserver.yaml' blueprint, 'Dockerfile', or Python entrypoint (app.py/main.py) found in repository.")
+        raise ValueError("No 'personalserver.yaml' blueprint, 'render.yaml', 'Dockerfile', or Python entrypoint (app.py/main.py) found in repository.")
 
     return {
         "status": "fetched",
         "repository": repository,
         "branch": branch,
-        "root_directory": root_directory,
+        "root_directory": recommended_root,
+        "dockerfile_path": recommended_df if dockerfile_found else "",
         "commit": resolved_commit[:8] if resolved_commit else "latest",
         "commit_full": resolved_commit if resolved_commit else "latest",
         "source_dir": str(target_source_dir),
         "blueprint": blueprint,
         "has_blueprint": is_blueprint_file,
+        "has_render_yaml": is_render_file,
         "dockerfile_found": dockerfile_found
     }
 
