@@ -16,15 +16,28 @@ else
     exit 2
 fi
 
-# Convert convenience subcommands (fix, repair, recover) to CLI flags
+# Convert convenience subcommands (fix, repair, recover, adb-fix) to CLI flags
 ARGS=()
+RUN_ADB_FIX=0
+ADB_ONLY=0
+IS_DRY_RUN=0
 for arg in "$@"; do
     case "$arg" in
         fix|repair|recover)
             ARGS+=("--repair")
+            RUN_ADB_FIX=1
             ;;
-        dry-run)
+        --repair)
+            ARGS+=("$arg")
+            RUN_ADB_FIX=1
+            ;;
+        adb-fix|--adb-fix)
+            RUN_ADB_FIX=1
+            ADB_ONLY=1
+            ;;
+        dry-run|--dry-run)
             ARGS+=("--dry-run")
+            IS_DRY_RUN=1
             ;;
         watchdog)
             ARGS+=("--watchdog")
@@ -35,8 +48,26 @@ for arg in "$@"; do
     esac
 done
 
-# Execute diagnostic engine forwarding processed arguments and preserving exit code
+EXIT_CODE=0
 set +e
-"$PYTHON_BIN" "$BASE_DIR/scripts/doctor.py" "${ARGS[@]}"
-EXIT_CODE=$?
+if [ "$ADB_ONLY" -eq 0 ]; then
+    "$PYTHON_BIN" "$BASE_DIR/scripts/doctor.py" "${ARGS[@]}"
+    EXIT_CODE=$?
+fi
+
+# Run wireless Tailscale ADB self-heal when repairing (on hosts with adb + adb_nodes.json)
+if [ "$RUN_ADB_FIX" -eq 1 ] && [ "$IS_DRY_RUN" -eq 0 ]; then
+    if [ -f "$BASE_DIR/scripts/adb_remote.py" ] && [ -f "$BASE_DIR/config/adb_nodes.json" ] && command -v adb >/dev/null 2>&1; then
+        echo ""
+        echo "[ADB FIX] Running scripts/adb_remote.py repair..."
+        "$PYTHON_BIN" "$BASE_DIR/scripts/adb_remote.py" repair
+        ADB_RC=$?
+        if [ "$EXIT_CODE" -eq 0 ] && [ "$ADB_RC" -ne 0 ]; then
+            EXIT_CODE=$ADB_RC
+        fi
+    elif [ "$ADB_ONLY" -eq 1 ]; then
+        echo "[ADB FIX] Skipped: requires adb on PATH and config/adb_nodes.json." >&2
+    fi
+fi
+
 exit $EXIT_CODE
