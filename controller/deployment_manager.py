@@ -314,6 +314,22 @@ class DeploymentManager:
                             reconciled["recovered_failed"] += 1
 
                     else:
+                        # Grace period: never reap a brand-new deployment still actively in
+                        # QUEUED/FETCHING/DETECTING/SCHEDULING before its job is persisted.
+                        age_sec = 999999.0
+                        ref_ts = dep.get("updated_at") or dep.get("started_at") or ""
+                        if ref_ts:
+                            try:
+                                from datetime import datetime, timezone
+                                _dt = datetime.fromisoformat(str(ref_ts).replace("Z", "+00:00"))
+                                if _dt.tzinfo is None:
+                                    _dt = _dt.replace(tzinfo=timezone.utc)
+                                age_sec = (datetime.now(timezone.utc) - _dt).total_seconds()
+                            except Exception:
+                                pass
+                        if age_sec < 120.0:
+                            reconciled["in_flight_preserved"] += 1
+                            continue
                         fail_reason = "Deployment interrupted or orphaned before job dispatch"
                         DeploymentStateMachine.transition(app_id, dep_id, DEP_STATE_FAILED, error=fail_reason, paths=paths)
                         dep["status"] = "FAILED"
