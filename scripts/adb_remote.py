@@ -294,6 +294,59 @@ def _parse_battery(raw: str) -> Dict[str, object]:
     return info
 
 
+DEFAULT_SSH_USERS: Dict[str, str] = {
+    "vivo-y31": "u0_a244",
+    "realme-5-pro": "u0_a266",
+}
+
+
+def _try_ssh_fallback_repair(key: str, ip: str, node_cfg: Dict[str, object]) -> Dict[str, object]:
+    """Fallback over Termux sshd (port 8022) when wireless ADB is offline."""
+    ssh_cfg = node_cfg.get("ssh") if isinstance(node_cfg.get("ssh"), dict) else {}
+    ssh_user = str(ssh_cfg.get("user") or DEFAULT_SSH_USERS.get(key) or "").strip()
+    ssh_port = int(ssh_cfg.get("port") or 8022)
+    if not ssh_user:
+        return {"attempted": False, "ok": False, "error": "no ssh user configured"}
+
+    remote_cmd = (
+        "set -e; "
+        "cd \"$HOME/PersonalServer\"; "
+        "git fetch origin main >/dev/null 2>&1 && git reset --hard origin/main >/dev/null 2>&1; "
+        "COMMIT=$(git rev-parse --short HEAD); "
+        "chmod +x scripts/doctor.sh; "
+        "bash scripts/doctor.sh --repair --no-adb-fix >/dev/null 2>&1 || true; "
+        "API_CODE=$(curl -sS --max-time 3 -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/health || echo 000); "
+        "echo \"COMMIT=$COMMIT API=$API_CODE\""
+    )
+    cmd = [
+        "ssh", "-n",
+        "-o", "BatchMode=yes",
+        "-o", "ConnectTimeout=10",
+        "-o", "StrictHostKeyChecking=accept-new",
+        "-p", str(ssh_port),
+        f"{ssh_user}@{ip}",
+        remote_cmd,
+    ]
+    try:
+        res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=60)
+        out = (res.stdout or "").strip()
+        err = (res.stderr or "").strip()
+        ok = (res.returncode == 0) and ("API=200" in out)
+        return {
+            "attempted": True,
+            "ok": ok,
+            "endpoint": f"{ssh_user}@{ip}:{ssh_port}",
+            "output": out or err,
+        }
+    except Exception as exc:
+        return {
+            "attempted": True,
+            "ok": False,
+            "endpoint": f"{ssh_user}@{ip}:{ssh_port}",
+            "error": str(exc),
+        }
+
+
 def cmd_repair(adb: str, args: argparse.Namespace) -> int:
     """Second-layer wireless Tailscale ADB health check and safe non-destructive repair."""
     nodes = load_nodes()
@@ -334,13 +387,23 @@ def cmd_repair(adb: str, args: argparse.Namespace) -> int:
         if dev_state == "unauthorized":
             entry["state"] = "unauthorized"
             entry["manual_step"] = f"Accept Wireless Debugging prompt on phone or run: scripts/doctor.sh pair {key}"
-            overall = 1
+            ssh_res = _try_ssh_fallback_repair(key, ip, nodes.get(key, {}))
+            entry["ssh_fallback"] = ssh_res
+            if ssh_res.get("ok"):
+                entry["actions"].append(f"ssh fallback repaired node ({ssh_res.get('output')})")
+            else:
+                overall = 1
             report["nodes"][key] = entry
             continue
         if not connected or dev_state != "device":
             entry["state"] = dev_state
             entry["manual_step"] = f"Enable Wireless Debugging on phone and run: scripts/doctor.sh pair {key}"
-            overall = 1
+            ssh_res = _try_ssh_fallback_repair(key, ip, nodes.get(key, {}))
+            entry["ssh_fallback"] = ssh_res
+            if ssh_res.get("ok"):
+                entry["actions"].append(f"ssh fallback repaired node ({ssh_res.get('output')})")
+            else:
+                overall = 1
             report["nodes"][key] = entry
             continue
 

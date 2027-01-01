@@ -41,6 +41,9 @@ for arg in "$@"; do
             RUN_ADB_FIX=1
             ADB_ONLY=1
             ;;
+        --no-adb-fix)
+            RUN_ADB_FIX=0
+            ;;
         dry-run|--dry-run)
             ARGS+=("--dry-run")
             IS_DRY_RUN=1
