@@ -120,14 +120,21 @@ class ContainerRuntimeAdapter(RuntimeAdapter):
             except Exception:
                 pass
 
-        # Check for Dockerfile in release directory
+        # Check for Dockerfile in release directory (including monorepo subdirs)
         dockerfile_candidates = [
             release_dir / "Dockerfile",
             release_dir / "dockerfile",
+            release_dir / "backend" / "Dockerfile",
+            release_dir / "server" / "Dockerfile",
+            release_dir / "api" / "Dockerfile",
+            release_dir / "app" / "Dockerfile",
         ]
-        explicit_df = env_vars.get("DOCKERFILE") or metadata.get("dockerfile")
+        src_meta = metadata.get("source") if isinstance(metadata.get("source"), dict) else {}
+        explicit_df = env_vars.get("DOCKERFILE") or metadata.get("dockerfile") or src_meta.get("dockerfile")
         if explicit_df:
-            dockerfile_candidates.insert(0, (release_dir / explicit_df).resolve())
+            explicit_df = str(explicit_df).strip().lstrip("/")
+            if explicit_df:
+                dockerfile_candidates.insert(0, (release_dir / explicit_df).resolve())
 
         dockerfile_path: Optional[Path] = None
         for candidate in dockerfile_candidates:

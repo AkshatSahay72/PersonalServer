@@ -285,11 +285,17 @@ class GatewayMixin:
                 self.close_connection = True
             return
         except Exception as initial_err:
-            # A slow/unreachable target device during live-call or hardware RPC is NOT a cluster quorum failure.
+            # A slow/unreachable target device or slow controller mutation is NOT a cluster quorum failure.
             is_timeout = isinstance(initial_err, (TimeoutError, socket.timeout)) or "timed out" in str(initial_err).lower()
             if is_timeout and ("/live-call/" in subpath or "/hardware/" in subpath):
                 self.send_json(504, {
                     "error": "Target node did not respond in time. Check that the Native Bridge service is running on that device.",
+                    "status": "timeout",
+                })
+                return
+            if is_timeout and ("/apps" in subpath or "/jobs" in subpath):
+                self.send_json(504, {
+                    "error": "Controller request timed out while processing this app operation. The leader is still active; please retry or check deployment logs.",
                     "status": "timeout",
                 })
                 return

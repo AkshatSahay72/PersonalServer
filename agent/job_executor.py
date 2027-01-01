@@ -1610,12 +1610,18 @@ except Exception as e:
                                 shutil.copytree(item, release_dir / item.name, dirs_exist_ok=True)
 
             # 5. Use Hermetic Runtime Adapter — prefer Dockerfile (incl. monorepo subdirs) over root package.json
-            _has_df = any(
-                (release_dir / cand).exists()
-                for cand in ("Dockerfile", "dockerfile", "backend/Dockerfile", "server/Dockerfile", "api/Dockerfile")
-            )
+            _df_candidates = []
+            _explicit_df = str(params.get("dockerfile") or "").strip().lstrip("/")
+            if _explicit_df:
+                _df_candidates.append(_explicit_df)
+            _df_candidates.extend(("Dockerfile", "dockerfile", "backend/Dockerfile", "server/Dockerfile", "api/Dockerfile", "app/Dockerfile"))
+            _detected_df = next((cand for cand in _df_candidates if (release_dir / cand).is_file()), None)
+            _has_df = _detected_df is not None
             if _has_df and project_type in ("auto", "detect", "docker", "python", "python3"):
                 project_type = "docker"
+            if _detected_df and not env_vars.get("DOCKERFILE"):
+                env_vars = dict(env_vars)
+                env_vars["DOCKERFILE"] = _detected_df
             elif (release_dir / "package.json").exists() and project_type in ("python", "python3", "auto"):
                 project_type = "nodejs"
             elif project_type in ("auto", "detect", "python", "python3") and (
