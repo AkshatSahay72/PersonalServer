@@ -100,13 +100,19 @@ class ContainerRuntimeAdapter(RuntimeAdapter):
         deployment_id: str,
         release_dir: Path,
         env_vars: Dict[str, str],
-        timeout_sec: float = 120.0
+        timeout_sec: float = 600.0
     ) -> Tuple[bool, Optional[str]]:
         """
         Prepares the container image for execution:
         - If Dockerfile is present in release_dir: builds image with tag ps-{app_id}:{deployment_id[:8]}.
         - If explicit image is specified: pulls image and verifies optional digest.
         """
+        try:
+            env_t = os.environ.get("PS_DOCKER_BUILD_TIMEOUT_SEC")
+            if env_t:
+                timeout_sec = max(60.0, float(env_t))
+        except (TypeError, ValueError):
+            pass
         docker_cmd = self._resolve_docker_bin()
         if not docker_cmd:
             return False, "Docker executable not found on PATH"
