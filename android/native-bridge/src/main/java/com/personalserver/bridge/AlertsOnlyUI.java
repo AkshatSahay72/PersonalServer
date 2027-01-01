@@ -41,7 +41,7 @@ public class AlertsOnlyUI {
     private final AlertsNotifier notifier;
     private LinearLayout content;
     private TextView statusText;
-    private boolean showingLogins = false;
+    private boolean showingNodes = false;
 
     public AlertsOnlyUI(Activity activity) {
         this.activity = activity;
@@ -219,14 +219,17 @@ public class AlertsOnlyUI {
         LinearLayout tabs = new LinearLayout(activity);
         tabs.setOrientation(LinearLayout.HORIZONTAL);
         Button tabW = makeBtn("Warnings", false);
+        Button tabN = makeBtn("Nodes", false);
         Button tabAuth = makeBtn("Sign in", false);
         Button tabFix = makeBtn("Fixes", false);
-        tabW.setOnClickListener(v -> { showingLogins = false; renderCached(); });
+        tabW.setOnClickListener(v -> { showingNodes = false; renderCached(); });
+        tabN.setOnClickListener(v -> { showingNodes = true; renderCached(); });
         tabAuth.setOnClickListener(v -> showSignInWebView(true));
         tabFix.setOnClickListener(v -> showRemoteFixesDialog());
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.rightMargin = dp(6);
         tabs.addView(tabW, lp);
+        tabs.addView(tabN, lp);
         tabs.addView(tabFix, lp);
         tabs.addView(tabAuth);
         root.addView(tabs);
@@ -284,7 +287,7 @@ public class AlertsOnlyUI {
         }
         try {
             JSONObject obj = new JSONObject(raw);
-            if (!showingLogins) {
+            if (!showingNodes) {
                 JSONArray arr = obj.optJSONArray("warnings");
                 if (arr == null || arr.length() == 0) {
                     addCard("All clear", "No active or recent warnings.", GREEN);
@@ -303,16 +306,43 @@ public class AlertsOnlyUI {
                     addCard(sev.toUpperCase() + " · " + st.toUpperCase(), body, col);
                 }
             } else {
-                JSONArray arr = obj.optJSONArray("login_activity");
-                if (arr == null || arr.length() == 0) {
-                    addCard("No login events", "No logins recorded yet.", TEXT_MUTED);
+                JSONArray nodes = obj.optJSONArray("node_statuses");
+                if (nodes == null || nodes.length() == 0) {
+                    addCard("No node data", "Tap Check now to fetch live cluster status.", TEXT_MUTED);
                     return;
                 }
-                for (int i = 0; i < arr.length(); i++) {
-                    JSONObject ev = arr.getJSONObject(i);
-                    String title = ev.optString("email", "unknown") + " (" + ev.optString("country", "-") + ")";
-                    String body = ev.optString("timestamp", "") + "\nIP: " + ev.optString("ip", "-") + " · Device: " + ev.optString("device_id", "-") + (ev.optBoolean("trusted") ? " · Trusted" : " · Untrusted");
-                    addCard(title, body, ev.optBoolean("trusted") ? GREEN : YELLOW);
+                for (int i = 0; i < nodes.length(); i++) {
+                    JSONObject n = nodes.getJSONObject(i);
+                    String name = n.optString("name", n.optString("node_id", "node"));
+                    boolean online = n.optBoolean("online", false);
+                    String role = n.optString("role", "standby").toUpperCase();
+                    String ip = n.optString("ip", "-");
+                    StringBuilder sb = new StringBuilder();
+                    sb.append("IP: ").append(ip).append(" · Role: ").append(role);
+                    if (n.optBoolean("is_android", false)) {
+                        String bat = n.isNull("battery_level") ? "?" : (n.optInt("battery_level") + "%");
+                        String tmp = n.isNull("battery_temp_c") ? "" : (" · " + n.optDouble("battery_temp_c") + "°C");
+                        String chg = n.optBoolean("charging", false) ? " · Charging" : " · Discharging";
+                        sb.append("\nBattery: ").append(bat).append(tmp).append(chg);
+                        String tm = n.isNull("termux_bridge_alive") ? "unknown" : (n.optBoolean("termux_bridge_alive") ? "Running" : "Stopped");
+                        String adb = n.isNull("adb_connected") ? "unknown" : (n.optBoolean("adb_connected") ? "Connected" : "Offline");
+                        sb.append("\nTermux/Bridge: ").append(tm).append(" · ADB: ").append(adb);
+                    }
+                    String ts = n.optBoolean("tailscale_ok", false) ? "Connected" : "Offline";
+                    sb.append("\nTailscale: ").append(ts);
+                    if (!n.isNull("disk_used_pct")) {
+                        sb.append(" · Disk: ").append(Math.round(n.optDouble("disk_used_pct"))).append("%");
+                    }
+                    if (!n.isNull("free_ram_mb")) {
+                        sb.append(" · Free RAM: ").append(Math.round(n.optDouble("free_ram_mb"))).append(" MB");
+                    }
+                    JSONArray warns = n.optJSONArray("warnings");
+                    if (warns != null && warns.length() > 0) {
+                        for (int j = 0; j < warns.length(); j++) {
+                            sb.append("\nWarning: ").append(warns.optString(j));
+                        }
+                    }
+                    addCard(name + " — " + (online ? "ONLINE" : "OFFLINE"), sb.toString(), online ? GREEN : RED);
                 }
             }
         } catch (Exception e) {

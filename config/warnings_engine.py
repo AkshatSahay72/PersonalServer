@@ -560,11 +560,114 @@ def evaluate_live_warnings() -> List[Dict[str, Any]]:
                 upsert_warning(key, "warning", f"Phone battery hot on {nkey} ({bat.get('temp_c')}C)", node=nkey, manual_step="Pause heavy jobs and improve airflow / unplug charger.", category="hardware")
             else:
                 resolve_warning(key)
+            low_key = f"battery:low:{nkey}"
+            lvl = bat.get("level")
+            if isinstance(lvl, (int, float)) and lvl <= 20 and not bat.get("charging"):
+                upsert_warning(low_key, "warning", f"Phone battery low on {nkey} ({int(lvl)}%, discharging)", node=nkey, manual_step=f"Plug in charger on {nkey}.", category="hardware")
+            else:
+                resolve_warning(low_key)
+            proc_key = f"node:processes:{nkey}"
+            if nd.get("connected") and not nd.get("processes_alive", True):
+                upsert_warning(proc_key, "critical", f"Termux/Bridge stopped on {nkey}", node=nkey, manual_step="Auto-repair will relaunch on next cycle; check phone if it persists.", category="service")
+            else:
+                resolve_warning(proc_key)
+            adb_key = f"adb:offline:{nkey}"
+            if not nd.get("connected"):
+                upsert_warning(adb_key, "warning", f"Wireless ADB unreachable on {nkey} ({nd.get('state', 'offline')})", node=nkey, manual_step=str(nd.get("manual_step") or f"Check Wireless Debugging & Tailscale on {nkey}."), category="adb")
+            else:
+                resolve_warning(adb_key)
+
+    # 6. Failed applications / deployments
+    apps_db = _read_json(DATA_DIR / "apps.json", {"apps": {}})
+    for aid, app_rec in (apps_db.get("apps") or {}).items():
+        if not isinstance(app_rec, dict) or str(app_rec.get("status", "")).upper() == "DELETED":
+            continue
+        aname = app_rec.get("name") or aid
+        akey = f"app:failed:{aid}"
+        if str(app_rec.get("status", "")).upper() == "FAILED":
+            last_err = ""
+            deps = app_rec.get("deployments") or []
+            if deps and isinstance(deps[-1], dict):
+                last_err = str(deps[-1].get("error") or "")[:140]
+            upsert_warning(akey, "critical", f"App failed: {aname}" + (f" — {last_err}" if last_err else ""), node=str(app_rec.get("selected_node") or "cluster"), manual_step=f"Open Applications -> {aname} -> Logs / Redeploy.", category="deployment")
+        else:
+            resolve_warning(akey)
+
+    # 7. Recent failed jobs (last 2 hours)
+    jobs_db = _read_json(DATA_DIR / "jobs.json", {"jobs": {}})
+    jobs_raw = jobs_db.get("jobs", {})
+    jobs_iter = jobs_raw.values() if isinstance(jobs_raw, dict) else (jobs_raw if isinstance(jobs_raw, list) else [])
+    recent_failed = []
+    cutoff_2h = datetime.now(timezone.utc) - timedelta(hours=2)
+    for j in jobs_iter:
+        if not isinstance(j, dict):
+            continue
+        if str(j.get("status", "")).upper() != "FAILED":
+            continue
+        j_dt = _parse_iso(str(j.get("updated_at") or j.get("finished_at") or j.get("created_at") or ""))
+        if j_dt and j_dt >= cutoff_2h:
+            recent_failed.append(f"{j.get('job_id', 'job')} ({j.get('type', '')})")
+    if recent_failed:
+        upsert_warning("jobs:recent_failures", "warning", f"{len(recent_failed)} failed job(s) in last 2h: {', '.join(recent_failed[:3])}", node="cluster", manual_step="Inspect Jobs tab in the dashboard for logs.", category="jobs")
+    else:
+        resolve_warning("jobs:recent_failures")
 
     db = load_warnings()
     out = list(db.get("warnings", {}).values())
     out.sort(key=lambda w: (0 if w.get("state") == "active" else (1 if w.get("state") == "acknowledged" else 2), w.get("last_seen", "")), reverse=False)
     return out
+
+
+def build_node_statuses() -> List[Dict[str, Any]]:
+    """Build compact live status snapshot for every cluster node (excludes personal phone)."""
+    EXCLUDED = {"server-v2334-a531"}
+    nodes_db = _read_json(DATA_DIR / "nodes.json", {"nodes": {}})
+    adb_rep = _read_json(RUNTIME_DIR / "adb_repair.json", {})
+    adb_nodes = (adb_rep.get("nodes") or {}) if isinstance(adb_rep, dict) else {}
+    ha_lease = _read_json(DATA_DIR / "leader_lease.json", {})
+    leader_id = str((ha_lease or {}).get("leader_id") or "")
+
+    alias_to_adb = {}
+    for k, v in adb_nodes.items():
+        if isinstance(v, dict):
+            alias_to_adb[k.lower()] = v
+            ep_ip = str(v.get("endpoint") or "").split(":")[0]
+            if ep_ip:
+                alias_to_adb[ep_ip] = v
+
+    statuses: List[Dict[str, Any]] = []
+    for nid, n in (nodes_db.get("nodes") or {}).items():
+        if not isinstance(n, dict) or n.get("status") == "REMOVED" or nid in EXCLUDED or n.get("personal_phone"):
+            continue
+        name = str(n.get("name") or nid)
+        ip = str(n.get("tailscale_ip") or n.get("ip") or n.get("host") or "")
+        online = str(n.get("status") or "").upper() == "ONLINE"
+        adb_info = alias_to_adb.get(ip) or alias_to_adb.get(name.lower().replace(" ", "-")) or {}
+        bat = adb_info.get("battery") or {}
+        is_android = ("termux" in str(n.get("platform") or "").lower()) or bool(adb_info)
+        last_hb = n.get("last_heartbeat") or {}
+        hb_sys = last_hb.get("system") or {}
+        mem = hb_sys.get("memory") or {}
+        st = hb_sys.get("storage") or {}
+        statuses.append({
+            "node_id": nid,
+            "name": name,
+            "ip": ip,
+            "online": online,
+            "role": "leader" if nid == leader_id else "standby",
+            "is_android": is_android,
+            "battery_level": bat.get("level"),
+            "battery_temp_c": bat.get("temp_c"),
+            "charging": bat.get("charging"),
+            "adb_connected": adb_info.get("connected") if adb_info else None,
+            "termux_bridge_alive": adb_info.get("processes_alive") if adb_info else None,
+            "tailscale_ok": online,
+            "disk_used_pct": st.get("used_percent") or n.get("disk_used_pct"),
+            "free_ram_mb": mem.get("available_mb") or n.get("free_ram_mb"),
+            "warnings": adb_info.get("warnings") or [],
+        })
+    statuses.sort(key=lambda s: (0 if s["role"] == "leader" else 1, s["name"]))
+    return statuses
 
 
 def get_alerts_payload(limit_logins: int = 50) -> Dict[str, Any]:
@@ -581,5 +684,6 @@ def get_alerts_payload(limit_logins: int = 50) -> Dict[str, Any]:
         "active_count": active_count,
         "critical_count": critical_count,
         "warnings": warnings,
+        "node_statuses": build_node_statuses(),
         "login_activity": events,
     }
