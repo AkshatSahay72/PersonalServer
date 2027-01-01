@@ -645,10 +645,10 @@ def build_node_statuses() -> List[Dict[str, Any]]:
         adb_info = alias_to_adb.get(ip) or alias_to_adb.get(name.lower().replace(" ", "-")) or {}
         bat = adb_info.get("battery") or {}
         is_android = ("termux" in str(n.get("platform") or "").lower()) or bool(adb_info)
-        last_hb = n.get("last_heartbeat") or {}
-        hb_sys = last_hb.get("system") or {}
-        mem = hb_sys.get("memory") or {}
-        st = hb_sys.get("storage") or {}
+        last_hb = n.get("last_heartbeat") if isinstance(n.get("last_heartbeat"), dict) else {}
+        hb_sys = last_hb.get("system") if isinstance(last_hb.get("system"), dict) else {}
+        mem = hb_sys.get("memory") if isinstance(hb_sys.get("memory"), dict) else {}
+        st = hb_sys.get("storage") if isinstance(hb_sys.get("storage"), dict) else {}
         statuses.append({
             "node_id": nid,
             "name": name,
