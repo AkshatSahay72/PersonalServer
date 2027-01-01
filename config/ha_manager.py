@@ -59,8 +59,8 @@ class HAManager(ConsensusMixin, ReplicationMixin, MonitorMixin):
         node_url: Optional[str] = None,
         candidate_urls: Optional[List[str]] = None,
         role: str = "auto",
-        lease_duration_sec: float = 60.0,
-        heartbeat_interval_sec: float = 5.0,
+        lease_duration_sec: float = 120.0,
+        heartbeat_interval_sec: float = 10.0,
         check_interval_sec: float = 5.0,
         paths=None,
         auth_token: Optional[str] = None,
@@ -200,7 +200,7 @@ class HAManager(ConsensusMixin, ReplicationMixin, MonitorMixin):
         self.state_version: int = self.current_lease.state_version
         self._load_election_state()
         self.missed_checks: int = 0
-        self.max_missed_checks: int = 3
+        self.max_missed_checks: int = 10
         self.standby_nodes: Dict[str, Dict[str, Any]] = {}
         self.last_sync_timestamp: Optional[str] = None
 

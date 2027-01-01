@@ -36,7 +36,7 @@ STATE_UNHEALTHY = "UNHEALTHY"
 STATE_REMOVED = "REMOVED"
 STATE_UNKNOWN = "UNKNOWN"
 
-DEFAULT_HEARTBEAT_TIMEOUT = 60  # seconds (matches J2 telemetry TTL)
+DEFAULT_HEARTBEAT_TIMEOUT = 120  # seconds (tolerates Tailscale/Android/disk I/O jitter)
 
 # J3.2 Standardized Rejection Reason Taxonomy
 REJECTION_NODE_OFFLINE = "NODE_OFFLINE"
