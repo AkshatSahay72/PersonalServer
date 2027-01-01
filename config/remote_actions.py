@@ -134,7 +134,10 @@ def run_remote_action(node_id: str, action: str, actor: str = "operator", local_
     started = time.time()
     timeout = ALLOWED_ACTIONS[action]["timeout"]
     try:
-        is_local = (local_node_id and node_id == local_node_id)
+        is_local = bool(
+            (local_node_id and node_id == local_node_id)
+            or (node_id == "server-mint-hp14s" and os.path.isdir("/mnt/DATA/PersonalServer"))
+        )
         if is_local:
             cmd = _build_command(action, str(BASE_DIR))
             via = "local"
@@ -147,26 +150,40 @@ def run_remote_action(node_id: str, action: str, actor: str = "operator", local_
                 }
             target, port, repo_dir = ssh_info
             remote_cmd = _build_command(action, repo_dir)[2]
-            cmd = ["ssh", "-o", "ConnectTimeout=6", "-o", "BatchMode=yes", "-p", str(port), target, remote_cmd]
+            cmd = [
+                "ssh",
+                "-o", "ConnectTimeout=6",
+                "-o", "BatchMode=yes",
+                "-o", "StrictHostKeyChecking=accept-new",
+                "-p", str(port),
+                target,
+                remote_cmd,
+            ]
             via = "ssh_fallback"
 
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
         output = ((proc.stdout or "") + ("\n" + proc.stderr if proc.stderr else "")).strip()
         # Keep output bounded and sanitized
         output = output[-4000:]
+        is_doctor_warn_only = (
+            action in ("run_doctor", "doctor_fix")
+            and proc.returncode == 1
+            and ("[HEALTHY]" in output or "[OK]" in output)
+        )
+        action_ok = (proc.returncode == 0) or is_doctor_warn_only
         result = {
             "timestamp": _now_iso(),
             "node_id": node_id,
             "action": action,
             "actor": actor,
             "via": via,
-            "ok": proc.returncode == 0,
+            "ok": action_ok,
             "exit_code": proc.returncode,
             "duration_ms": int((time.time() - started) * 1000),
             "output": output,
         }
         _append_audit(result)
-        return (200 if proc.returncode == 0 else 500), result
+        return (200 if action_ok else 500), result
     except subprocess.TimeoutExpired:
         res = {
             "timestamp": _now_iso(),

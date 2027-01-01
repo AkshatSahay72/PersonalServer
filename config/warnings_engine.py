@@ -569,6 +569,9 @@ def evaluate_live_warnings() -> List[Dict[str, Any]]:
 
 def get_alerts_payload(limit_logins: int = 50) -> Dict[str, Any]:
     warnings = evaluate_live_warnings()
+    # Never send login:* notifications/warnings (active or resolved) unless PS_LOGIN_ALERTS=1
+    if os.environ.get("PS_LOGIN_ALERTS", "0").strip() != "1":
+        warnings = [w for w in warnings if not str(w.get("key") or "").startswith("login:")]
     logins_db = _read_json(LOGINS_FILE, {"events": []})
     events = list(reversed(logins_db.get("events", [])[-limit_logins:]))
     active_count = sum(1 for w in warnings if w.get("state") == "active")

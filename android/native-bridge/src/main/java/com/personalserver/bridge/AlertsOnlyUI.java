@@ -301,7 +301,7 @@ public class AlertsOnlyUI {
                     String step = w.optString("manual_step", "");
                     String node = w.optString("node", "");
                     int count = w.optInt("count", 1);
-                    int col = "resolved".equals(st) ? GREEN : ("critical".equals(sev) ? RED : YELLOW);
+                    int col = "resolved".equals(st) || "info".equals(sev) ? GREEN : ("critical".equals(sev) ? RED : YELLOW);
                     String body = summary + "\nState: " + st + " · Node: " + node + " · Count: " + count + (step.isEmpty() ? "" : "\nAction: " + step);
                     addCard(sev.toUpperCase() + " · " + st.toUpperCase(), body, col);
                 }
@@ -477,12 +477,13 @@ public class AlertsOnlyUI {
                     String svc = cols.length > 0 ? cols[0].trim() : "";
                     String st = cols.length > 1 ? cols[1].trim() : "";
                     String detail = cols.length > 2 ? cols[2].trim() : "";
-                    int col = st.toUpperCase(java.util.Locale.US).contains("OK")
-                            || st.toUpperCase(java.util.Locale.US).contains("HEALTHY")
-                            || st.toUpperCase(java.util.Locale.US).contains("RUNNING")
+                    String stUp = (st + " " + svc).toUpperCase(java.util.Locale.US);
+                    int col = stUp.contains("OK")
+                            || stUp.contains("HEALTHY")
+                            || stUp.contains("RUNNING")
                             ? GREEN
-                            : (st.toUpperCase(java.util.Locale.US).contains("WARN")
-                            || st.toUpperCase(java.util.Locale.US).contains("SKIP") ? YELLOW : RED);
+                            : (stUp.contains("WARN")
+                            || stUp.contains("SKIP") ? YELLOW : RED);
                     list.addView(buildReportRow(svc, st, detail, col));
                 } else {
                     TextView tvLine = new TextView(activity);

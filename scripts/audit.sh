@@ -6,9 +6,12 @@ set -uo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SEND_ALERT=0
+SEND_REPORT=0
 for arg in "$@"; do
   if [ "$arg" = "--alert" ]; then
     SEND_ALERT=1
+  elif [ "$arg" = "--report" ]; then
+    SEND_REPORT=1
   fi
 done
 
@@ -250,6 +253,29 @@ if res:
 PY
     ) || true
   fi
+fi
+
+# Optional maintenance report notification (sent to PS Alerts even when healthy)
+if [ "$SEND_REPORT" -eq 1 ]; then
+  REPORT_SUM="Maintenance report ($(date '+%d %b %H:%M')): PASS=$PASS WARN=$WARN FAIL=$FAIL"
+  if [ -n "$ISSUES" ]; then REPORT_SUM="${REPORT_SUM}. ${ISSUES}"; fi
+  REPORT_SUM="${REPORT_SUM:0:450}"
+  REPORT_SEV="info"
+  if [ "$FAIL" -gt 0 ]; then REPORT_SEV="critical"; elif [ "$WARN" -gt 0 ]; then REPORT_SEV="warning"; fi
+  (cd "$REPO_DIR" && R_SEV="$REPORT_SEV" R_SUM="$REPORT_SUM" python3 - << 'PY'
+import os
+from config.warnings_engine import upsert_warning
+upsert_warning(
+    key="maint:report",
+    severity=os.environ["R_SEV"],
+    summary=os.environ["R_SUM"],
+    node="cluster",
+    manual_step="View full details in Maintenance or run bash scripts/audit.sh.",
+    category="maintenance",
+)
+print("[REPORT] Updated maint:report (" + os.environ["R_SEV"] + ")")
+PY
+  ) || true
 fi
 
 [ "$FAIL" -eq 0 ]

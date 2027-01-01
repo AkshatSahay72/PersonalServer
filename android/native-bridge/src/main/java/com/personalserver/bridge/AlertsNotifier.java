@@ -198,6 +198,9 @@ public class AlertsNotifier {
                     JSONObject w = warnings.getJSONObject(i);
                     String state = w.optString("state", "");
                     String key = w.optString("key", "");
+                    if (key.startsWith("login:")) {
+                        continue;
+                    }
                     if ("active".equals(state) && !key.isEmpty()) {
                         newActive.add(key);
                         if (!oldActive.contains(key)) {
@@ -209,6 +212,9 @@ public class AlertsNotifier {
                 }
             }
             for (String prev : oldActive) {
+                if (prev.startsWith("login:")) {
+                    continue;
+                }
                 if (!newActive.contains(prev)) {
                     notifyUser(prev.hashCode() + 7, "[RESOLVED] PersonalServer", "Cleared: " + prev);
                 }
