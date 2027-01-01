@@ -1391,7 +1391,7 @@
             </div>
 
             <!-- Add Environment Variable Form -->
-            <div style="padding: 12px; background-color: var(--bg-panel-header); border: 1px solid var(--border-color); border-radius: var(--radius);">
+            <div style="padding: 12px; background-color: var(--bg-panel-header); border: 1px solid var(--border-color); border-radius: var(--radius); margin-bottom: 12px;">
               <div style="font-size: 11px; font-weight: 600; text-transform: uppercase; color: var(--text-muted); margin-bottom: 8px;">+ Add / Update Variable</div>
               <form id="app-env-add-form" style="display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap;">
                 <div style="flex: 1; min-width: 140px;">
@@ -1410,6 +1410,25 @@
                   <button type="submit" class="btn btn-sm btn-primary">Save Variable</button>
                 </div>
               </form>
+            </div>
+
+            <!-- Bulk .env Editor / Import -->
+            <div style="padding: 12px; background-color: var(--bg-panel-header); border: 1px solid var(--border-color); border-radius: var(--radius);">
+              <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px;">
+                <div style="font-size: 11px; font-weight: 600; text-transform: uppercase; color: var(--text-muted);">Paste / Update .env File</div>
+                <div style="display: flex; gap: 6px; align-items: center;">
+                  <label class="btn btn-sm" style="cursor: pointer; margin: 0;">
+                    Upload .env
+                    <input type="file" id="app-env-file-input" accept=".env,text/plain" style="display: none;">
+                  </label>
+                  <button type="button" class="btn btn-sm" id="app-env-load-current-btn" onclick="loadCurrentAppEnvText()">Load Current</button>
+                  <button type="button" class="btn btn-sm btn-primary" id="app-env-bulk-save-btn" onclick="saveBulkAppEnv()">Save .env</button>
+                </div>
+              </div>
+              <textarea id="app-env-bulk-text" class="form-input mono" rows="6" placeholder="KEY=value&#10;DATABASE_URL=postgresql://...&#10;GROQ_API_KEY=gsk_..." style="width: 100%; resize: vertical; font-size: 11px; line-height: 1.45;"></textarea>
+              <div id="app-env-bulk-status" style="font-size: 11px; color: var(--text-muted); margin-top: 6px;">
+                Updates or adds each KEY=value line. Blank lines and # comments are ignored. Sensitive keys (KEY, SECRET, TOKEN, PASS, DATABASE_URL) are automatically marked secret.
+              </div>
             </div>
           </div>
         </div>
@@ -2168,7 +2187,7 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=1.9.0"></script>
+  <script src="/static/app.js?v=1.9.1"></script>
   <script src="/static/js/jobs.js?v=1.8.1"></script>
   <script src="/static/js/storage.js?v=1.9.8"></script>
   <script src="/static/js/storage_v2.js?v=1.0.4"></script>

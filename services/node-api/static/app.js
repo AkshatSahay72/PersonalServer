@@ -3220,6 +3220,7 @@ function renderAppEnv(app) {
         </td>
         <td style="text-align: right;">
           <div style="display: inline-flex; gap: 4px;">
+            <button class="btn btn-sm" onclick="editAppEnvRow('${app.app_id}', '${escapedKey}', ${isSecret})" title="Edit variable">Edit</button>
             ${isSecret ? `<button class="btn btn-sm" onclick="revealAppEnv('${app.app_id}', '${escapedKey}')" title="Reveal secret value">Reveal</button>` : ''}
             <button class="btn btn-sm btn-danger" onclick="deleteAppEnv('${app.app_id}', '${escapedKey}')" title="Delete variable">Delete</button>
           </div>
@@ -3290,6 +3291,138 @@ window.deleteAppEnv = async function(appId, key) {
     showCustomAlert({ title: "Delete Error", message: err.message, isError: true });
   }
 };
+
+window.editAppEnvRow = async function(appId, key, isSecret) {
+  const keyInput = document.getElementById("env-new-key");
+  const valInput = document.getElementById("env-new-value");
+  const secInput = document.getElementById("env-new-is-secret");
+  if (!keyInput || !valInput || !secInput) return;
+  keyInput.value = key;
+  secInput.checked = Boolean(isSecret);
+  if (isSecret) {
+    try {
+      const res = await apiFetch(`/api/apps/${appId}/env/reveal`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ key })
+      });
+      valInput.value = res.value || "";
+    } catch (_) {
+      valInput.value = "";
+    }
+  } else {
+    const valEl = document.getElementById(`env-val-${key}`);
+    valInput.value = valEl ? valEl.textContent : "";
+  }
+  valInput.focus();
+};
+
+function _parseDotEnvText(rawText) {
+  const entries = [];
+  const lines = String(rawText || "").split(/\r?\n/);
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#")) continue;
+    const cleaned = line.startsWith("export ") ? line.slice(7).trim() : line;
+    const eqIdx = cleaned.indexOf("=");
+    if (eqIdx <= 0) continue;
+    const key = cleaned.slice(0, eqIdx).trim();
+    if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(key)) continue;
+    let value = cleaned.slice(eqIdx + 1).trim();
+    if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
+      value = value.slice(1, -1);
+    }
+    const is_secret = /(KEY|SECRET|TOKEN|PASS|PWD|DATABASE_URL|DSN|PRIVATE|CREDENTIAL)/i.test(key);
+    entries.push({ key, value, is_secret });
+  }
+  return entries;
+}
+
+window.loadCurrentAppEnvText = async function() {
+  if (!currentActiveAppId) return;
+  const textarea = document.getElementById("app-env-bulk-text");
+  const statusEl = document.getElementById("app-env-bulk-status");
+  if (!textarea) return;
+  const app = (cachedApps || []).find(a => a.app_id === currentActiveAppId);
+  const envVars = (app && app.env_vars) || {};
+  const keys = Object.keys(envVars);
+  if (keys.length === 0) {
+    textarea.value = "";
+    if (statusEl) statusEl.textContent = "No variables currently set.";
+    return;
+  }
+  if (statusEl) statusEl.textContent = "Loading current environment variables...";
+  const lines = [];
+  for (const k of keys) {
+    const item = envVars[k];
+    const isSecret = typeof item === "object" ? Boolean(item.is_secret) : false;
+    let val = typeof item === "object" ? String(item.value ?? "") : String(item ?? "");
+    if (isSecret) {
+      try {
+        const res = await apiFetch(`/api/apps/${currentActiveAppId}/env/reveal`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ key: k })
+        });
+        if (res && typeof res.value === "string") val = res.value;
+      } catch (_) {}
+    }
+    lines.push(`${k}=${val}`);
+  }
+  textarea.value = lines.join("\n");
+  if (statusEl) statusEl.textContent = `Loaded ${lines.length} variable(s). Edit and click "Save .env".`;
+};
+
+window.saveBulkAppEnv = async function() {
+  if (!currentActiveAppId) return;
+  const textarea = document.getElementById("app-env-bulk-text");
+  const statusEl = document.getElementById("app-env-bulk-status");
+  const btn = document.getElementById("app-env-bulk-save-btn");
+  if (!textarea) return;
+  const entries = _parseDotEnvText(textarea.value);
+  if (entries.length === 0) {
+    showCustomAlert({ title: "No Valid Entries", message: "Paste at least one KEY=value line.", isError: true });
+    return;
+  }
+  if (btn) btn.disabled = true;
+  if (statusEl) statusEl.textContent = `Saving ${entries.length} variable(s)...`;
+  let saved = 0;
+  const failed = [];
+  for (const entry of entries) {
+    try {
+      await apiFetch(`/api/apps/${currentActiveAppId}/env`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(entry)
+      });
+      saved += 1;
+    } catch (err) {
+      failed.push(`${entry.key}: ${err.message}`);
+    }
+  }
+  if (btn) btn.disabled = false;
+  if (failed.length > 0) {
+    if (statusEl) statusEl.textContent = `Saved ${saved}, failed ${failed.length}.`;
+    showCustomAlert({ title: "Partial .env Save", message: failed.join("\n"), isError: true });
+  } else {
+    if (statusEl) statusEl.textContent = `Saved ${saved} variable(s). Redeploy the app for changes to take effect.`;
+  }
+  loadApps();
+};
+
+document.getElementById("app-env-file-input")?.addEventListener("change", (e) => {
+  const file = e.target.files && e.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    const textarea = document.getElementById("app-env-bulk-text");
+    const statusEl = document.getElementById("app-env-bulk-status");
+    if (textarea) textarea.value = String(reader.result || "");
+    if (statusEl) statusEl.textContent = `Loaded ${file.name}. Review and click "Save .env".`;
+  };
+  reader.readAsText(file);
+  e.target.value = "";
+});
 
 // -----------------------------------------------------------------------------
 // Lifecycle Deployment Actions
