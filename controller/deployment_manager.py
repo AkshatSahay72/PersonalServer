@@ -320,7 +320,6 @@ class DeploymentManager:
                         ref_ts = dep.get("updated_at") or dep.get("started_at") or ""
                         if ref_ts:
                             try:
-                                from datetime import datetime, timezone
                                 _dt = datetime.fromisoformat(str(ref_ts).replace("Z", "+00:00"))
                                 if _dt.tzinfo is None:
                                     _dt = _dt.replace(tzinfo=timezone.utc)
