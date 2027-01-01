@@ -567,13 +567,13 @@ def evaluate_live_warnings() -> List[Dict[str, Any]]:
             else:
                 resolve_warning(low_key)
             proc_key = f"node:processes:{nkey}"
-            if nd.get("connected") and not nd.get("processes_alive", True):
+            if info.get("connected") and not info.get("processes_alive", True):
                 upsert_warning(proc_key, "critical", f"Termux/Bridge stopped on {nkey}", node=nkey, manual_step="Auto-repair will relaunch on next cycle; check phone if it persists.", category="service")
             else:
                 resolve_warning(proc_key)
             adb_key = f"adb:offline:{nkey}"
-            if not nd.get("connected"):
-                upsert_warning(adb_key, "warning", f"Wireless ADB unreachable on {nkey} ({nd.get('state', 'offline')})", node=nkey, manual_step=str(nd.get("manual_step") or f"Check Wireless Debugging & Tailscale on {nkey}."), category="adb")
+            if not info.get("connected"):
+                upsert_warning(adb_key, "warning", f"Wireless ADB unreachable on {nkey} ({info.get('state', 'offline')})", node=nkey, manual_step=str(info.get("manual_step") or f"Check Wireless Debugging & Tailscale on {nkey}."), category="adb")
             else:
                 resolve_warning(adb_key)
 
