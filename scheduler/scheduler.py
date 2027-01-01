@@ -624,7 +624,7 @@ class ResourceScheduler:
         # Battery Floor Gate
         min_battery_percent = float(hints.get("min_battery_percent", 0.0))
         if min_battery_percent > 0.0 and is_on_battery:
-            curr_battery = float(battery_data.get("percentage", 100))
+            curr_battery = float(battery_data.get("percentage") if battery_data.get("percentage") is not None else 100)
             if curr_battery < min_battery_percent:
                 return False, f"{REJECTION_BATTERY_LEVEL_BELOW_MINIMUM}: Battery level ({curr_battery:.0f}%) below minimum required ({min_battery_percent:.0f}%)"
 
@@ -748,7 +748,7 @@ class ResourceScheduler:
         if not is_mobile or "AC" in power_source:
             ac_pts = 8.0
         else:
-            ac_pts = max(0.0, min(6.0, float(battery_data.get("percentage", 50)) / 100.0 * 6.0))
+            ac_pts = max(0.0, min(6.0, float(battery_data.get("percentage") if battery_data.get("percentage") is not None else 50) / 100.0 * 6.0))
 
         score_mobile = min(15.0, thermal_pts + ac_pts)
 

@@ -645,12 +645,19 @@ class DeploymentManager:
 
         runtime = (app.get("runtime") or "").strip().lower()
         if not runtime or runtime in ("auto", "detect"):
-            # Auto-detect from source
+            # Auto-detect from source: check explicit/subdir Dockerfile BEFORE package.json
+            # (monorepos like PrayasNex have a root package.json for tooling plus backend/Dockerfile).
             src_check = STORAGE_APPS_DIR / app_id / "source"
-            if (src_check / "package.json").exists():
-                runtime = "nodejs"
-            elif (src_check / "Dockerfile").exists() or (src_check / "dockerfile").exists():
+            src_df = str((app.get("source") or {}).get("dockerfile") or "").strip().lstrip("/")
+            has_explicit_df = bool(src_df and (src_check / src_df).exists())
+            has_common_df = any(
+                (src_check / cand).exists()
+                for cand in ("Dockerfile", "dockerfile", "backend/Dockerfile", "server/Dockerfile", "api/Dockerfile")
+            )
+            if has_explicit_df or has_common_df:
                 runtime = "docker"
+            elif (src_check / "package.json").exists():
+                runtime = "nodejs"
             elif (src_check / "requirements.txt").exists() or (src_check / "app.py").exists():
                 runtime = "python"
             elif any((src_check / c / "index.html").exists() for c in ("dist", "build", "public")) or (src_check / "index.html").exists():

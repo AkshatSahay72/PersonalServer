@@ -1609,13 +1609,15 @@ except Exception as e:
                             elif item.is_dir():
                                 shutil.copytree(item, release_dir / item.name, dirs_exist_ok=True)
 
-            # 5. Use Hermetic Runtime Adapter
-            if (release_dir / "package.json").exists() and project_type in ("python", "python3", "auto"):
-                project_type = "nodejs"
-            elif (
-                (release_dir / "Dockerfile").exists() or (release_dir / "dockerfile").exists()
-            ) and project_type in ("auto", "detect", "docker"):
+            # 5. Use Hermetic Runtime Adapter — prefer Dockerfile (incl. monorepo subdirs) over root package.json
+            _has_df = any(
+                (release_dir / cand).exists()
+                for cand in ("Dockerfile", "dockerfile", "backend/Dockerfile", "server/Dockerfile", "api/Dockerfile")
+            )
+            if _has_df and project_type in ("auto", "detect", "docker", "python", "python3"):
                 project_type = "docker"
+            elif (release_dir / "package.json").exists() and project_type in ("python", "python3", "auto"):
+                project_type = "nodejs"
             elif project_type in ("auto", "detect", "python", "python3") and (
                 any((release_dir / c / "index.html").exists() for c in ("dist", "build", "public"))
                 or (release_dir / "index.html").exists()
