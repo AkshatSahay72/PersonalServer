@@ -219,17 +219,14 @@ public class AlertsOnlyUI {
         LinearLayout tabs = new LinearLayout(activity);
         tabs.setOrientation(LinearLayout.HORIZONTAL);
         Button tabW = makeBtn("Warnings", false);
-        Button tabL = makeBtn("Login Activity", false);
         Button tabAuth = makeBtn("Sign in", false);
         Button tabFix = makeBtn("Fixes", false);
         tabW.setOnClickListener(v -> { showingLogins = false; renderCached(); });
-        tabL.setOnClickListener(v -> { showingLogins = true; renderCached(); });
         tabAuth.setOnClickListener(v -> showSignInWebView(true));
         tabFix.setOnClickListener(v -> showRemoteFixesDialog());
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.rightMargin = dp(6);
         tabs.addView(tabW, lp);
-        tabs.addView(tabL, lp);
         tabs.addView(tabFix, lp);
         tabs.addView(tabAuth);
         root.addView(tabs);
